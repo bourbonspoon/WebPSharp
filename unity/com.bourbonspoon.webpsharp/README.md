@@ -48,6 +48,12 @@ while (anim.DecodeNextFrame())
     frame.Apply();
     // show it for anim.FrameDuration ms
 }
+
+// Encode an animation from textures (each the canvas size, readable)
+var enc = new WebPAnimationEncoder(width, height, new WebPAnimationEncoderOptions { LoopCount = 0 });
+enc.AddFrame(frame0, 0);                                       // lossless by default
+enc.AddFrame(frame1, 100, new WebPEncoderOptions { Quality = 75 }); // or lossy
+byte[] movie = enc.Assemble(200);                              // the last frame lasts 100 ms
 ```
 
 Without Unity, `WebPDecoder.Decode(bytes)` gives RGBA pixels (or BGRA, ARGB, RGB, BGR) and

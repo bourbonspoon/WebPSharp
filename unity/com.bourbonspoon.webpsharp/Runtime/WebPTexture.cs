@@ -212,6 +212,49 @@ namespace WebPSharp.Unity
             return WebPEncoder.Encode(bytes, texture.width, texture.height, WebPPixelFormat.Rgba32, options, metadata, 0, flipVertically: true);
         }
 
+        /// <summary>
+        /// Adds a readable texture as the next frame of an animation (<see cref="WebPAnimationEncoder.AddFrame"/>),
+        /// shown from <paramref name="timestampMs"/>. The texture must be the encoder's canvas size. Null options
+        /// means lossless (libwebp's default for animations); pass e.g. <c>new WebPEncoderOptions { Quality = 75 }</c>
+        /// for lossy. The pixels are read on the calling thread.
+        /// <code>
+        /// var enc = new WebPAnimationEncoder(w, h);
+        /// enc.AddFrame(frame0, 0);
+        /// enc.AddFrame(frame1, 100);
+        /// File.WriteAllBytes(path, enc.Assemble(200));
+        /// </code>
+        /// </summary>
+        public static void AddFrame(this WebPAnimationEncoder encoder, Texture2D texture, int timestampMs, WebPEncoderOptions options = null)
+        {
+            if (encoder == null) throw new ArgumentNullException(nameof(encoder));
+            if (texture == null) throw new ArgumentNullException(nameof(texture));
+            if (texture.width != encoder.CanvasWidth || texture.height != encoder.CanvasHeight)
+                throw new ArgumentException($"The texture is {texture.width}x{texture.height}; the animation is {encoder.CanvasWidth}x{encoder.CanvasHeight}.", nameof(texture));
+            if (texture.format == TextureFormat.RGBA32)
+            {
+                encoder.AddFrame(PixelSpan(texture), WebPPixelFormat.Rgba32, timestampMs, options, 0, flipVertically: true);
+            }
+            else if (texture.format == TextureFormat.BGRA32)
+            {
+                encoder.AddFrame(PixelSpan(texture), WebPPixelFormat.Bgra32, timestampMs, options, 0, flipVertically: true);
+            }
+            else if (texture.format == TextureFormat.ARGB32)
+            {
+                encoder.AddFrame(PixelSpan(texture), WebPPixelFormat.Argb32, timestampMs, options, 0, flipVertically: true);
+            }
+            else if (texture.format == TextureFormat.RGB24)
+            {
+                encoder.AddFrame(PixelSpan(texture), WebPPixelFormat.Rgb24, timestampMs, options, 0, flipVertically: true);
+            }
+            else
+            {
+                // Any other readable format: let Unity convert to Color32 (R, G, B, A bytes).
+                Color32[] pixels = texture.GetPixels32();
+                ReadOnlySpan<byte> bytes = System.Runtime.InteropServices.MemoryMarshal.AsBytes(pixels.AsSpan());
+                encoder.AddFrame(bytes, WebPPixelFormat.Rgba32, timestampMs, options, 0, flipVertically: true);
+            }
+        }
+
         // Decodes straight into the texture's own memory: no intermediate pixel array.
         static void DecodeIntoTexture(byte[] data, Texture2D texture)
         {

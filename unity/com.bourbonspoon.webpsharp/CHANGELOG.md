@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Animation encoding: `WebPAnimationEncoder` (libwebp's WebPAnimEncoder) with `WebPAnimationEncoderOptions`
+  (loop count, background colour, `MinimizeSize`, `KeyframeMin`/`KeyframeMax`, `AllowMixed`) -
+  `AddFrame(pixels, format, timestampMs, options)` and `Assemble(endTimestampMs[, metadata])`, byte-identical to
+  libwebp's `img2webp`. Unity: `encoder.AddFrame(texture, timestampMs, options)`.
+
 ## 0.3.0
 
 - Metadata: `WebPMetadata` (ICC profile, EXIF, XMP) - `Read`/`TryRead`, `Apply` (as `webpmux -set`/`-strip`), and

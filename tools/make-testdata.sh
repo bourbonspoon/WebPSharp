@@ -186,4 +186,7 @@ done < "$E/cases.txt"
 # 8. Metadata (cwebp -metadata) and mux (webpmux) references.
 "$ROOT/tools/make-metadata-testdata.sh" "$LIBWEBP"
 
+# 9. Animation encoder (img2webp) references.
+"$ROOT/tools/make-anim-testdata.sh"
+
 echo "testdata ready: $(ls "$OUT"/conformance/*.webp "$G"/*.webp | wc -l) files"

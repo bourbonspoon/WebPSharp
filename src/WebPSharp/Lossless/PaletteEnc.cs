@@ -62,13 +62,17 @@ namespace WebPSharp.Lossless
         }
 
         /// <summary>GetColorPalette: number of colors (MaxPaletteSize + 1 if more); fills the sorted palette if not null.</summary>
-        public static int GetColorPalette(uint[] argbIn, int stride, int width, int height, uint[]? palette)
+        public static int GetColorPalette(uint[] argbIn, int stride, int width, int height, uint[]? palette) =>
+            GetColorPalette(argbIn, 0, stride, width, height, palette);
+
+        /// <summary>As above, for the picture starting at <paramref name="offset"/> (a view, as WebPGetColorPalette on a sub-picture).</summary>
+        public static int GetColorPalette(uint[] argbIn, int offset, int stride, int width, int height, uint[]? palette)
         {
             int numColors = 0;
             var inUse = new byte[ColorHashSize];
             var colors = new uint[ColorHashSize];
-            int argb = 0;
-            uint lastPix = ~argbIn[0];
+            int argb = offset;
+            uint lastPix = ~argbIn[offset];
             for (int y = 0; y < height; ++y)
             {
                 for (int x = 0; x < width; ++x)

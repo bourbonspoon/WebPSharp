@@ -8,10 +8,11 @@ included, where native plugins are a chore), .NET Core 3+, .NET 5+.
 - Scaling and cropping while decoding (bit-exact with `dwebp -resize` / `-crop`), for thumbnails and parts of big images
 - Bit-exact with libwebp 1.6.0: every image in Google's conformance corpus decodes to the same bytes as `dwebp`
 - Encoding, lossy (with alpha) and lossless, with every libwebp option: byte-identical to libwebp's `cwebp`
+- Animation encoding from whole frames (`WebPAnimationEncoder`, libwebp's WebPAnimEncoder): changed-area cropping,
+  dispose/blend choice, keyframes, mixed lossy/lossless - byte-identical to `img2webp`
 - Metadata (ICC profile, EXIF, XMP) and container editing: libwebp's mux (`WebPMux`), byte-identical to `webpmux`
   and `cwebp -metadata`
 - Memory-safe: internal buffers are managed arrays, so a malformed file throws instead of corrupting memory
-- Not yet: encoding animations from pixels (frames that are already .webp can be assembled with `WebPMux`)
 
 ## Use
 
@@ -44,6 +45,11 @@ byte[] tagged = WebPEncoder.Encode(rgba, width, height, WebPPixelFormat.Rgba32, 
 WebPMetadata read = WebPMetadata.Read(tagged);               // null where a chunk is missing
 byte[] stripped = WebPMetadata.Apply(tagged, new WebPMetadata { Exif = Array.Empty<byte>() }); // webpmux -strip exif
 
+var enc = new WebPAnimationEncoder(width, height);           // animation from whole frames, as img2webp
+enc.AddFrame(frame0, WebPPixelFormat.Rgba32, timestampMs: 0); // lossless unless options say otherwise
+enc.AddFrame(frame1, WebPPixelFormat.Rgba32, 100, new WebPEncoderOptions { Quality = 75 });
+byte[] movie = enc.Assemble(endTimestampMs: 200);            // frame1 lasts 100 ms
+
 var mux = new WebPMux();                                     // libwebp's WebPMux: chunks, frames, canvas
 mux.PushFrame(new WebPMuxFrame { Bitstream = frame1Webp, Duration = 100 });
 mux.PushFrame(new WebPMuxFrame { Bitstream = frame2Webp, Duration = 100, XOffset = 16, YOffset = 8 });
@@ -55,6 +61,12 @@ byte[] animated = mux.Assemble();                            // as webpmux -fram
 `AlphaQuality`, `NearLossless`, `Exact`, `UseSharpYuv`, `TargetSize`, ...), so cwebp's flags map straight across.
 As in libwebp, lossless keeps every visible pixel but simplifies the colour under fully transparent ones;
 set `Exact = true` (or `EncodeLossless(..., exact: true)`) to keep those too.
+
+`WebPAnimationEncoderOptions` is libwebp's `WebPAnimEncoderOptions`: `LoopCount`, `BackgroundColor`,
+`MinimizeSize` (img2webp `-min_size`), `KeyframeMin`/`KeyframeMax` (`-kmin`/`-kmax`, sanitised as libwebp) and
+`AllowMixed` (`-mixed`). Each frame is the whole canvas; the encoder crops it to what changed, merges repeated
+frames, and picks the smaller dispose/blend method. Timestamps must not decrease. `Assemble(endTimestampMs, metadata)`
+adds ICC/EXIF/XMP.
 
 ## Unity
 
