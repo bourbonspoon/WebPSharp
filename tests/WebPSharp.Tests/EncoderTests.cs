@@ -96,6 +96,8 @@ namespace WebPSharp.Tests
                     default: throw new ArgumentException("Unmapped cwebp flag " + a[i]);
                 }
             }
+            // cwebp: "If a target size or PSNR was given, but somehow the -pass option was omitted, force a reasonable value."
+            if ((o.TargetSize > 0 || o.TargetPsnr > 0) && o.Pass == 1) o.Pass = 6;
             if (z.HasValue && useZ)
             {
                 var p = WebPEncoderOptions.LosslessPreset(z.Value); // as WebPConfigLosslessPreset: implies lossless
