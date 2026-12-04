@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- netstandard2.1: Unity 2021.2+, .NET Core 3+, .NET 5+. One DLL, no dependencies.
+       Keep it free of anything netstandard2.1 lacks (BitOperations, Unsafe, Vector128...):
+       IL2CPP (WebGL/iOS) compiles it ahead of time. -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>WebPSharp</RootNamespace>
+    <AssemblyName>WebPSharp</AssemblyName>
+    <Version>0.1.0</Version>
+    <Authors>Tim Gunn</Authors>
+    <Description>A pure C# port of libwebp. No native code.</Description>
+    <PackageLicenseExpression>BSD-3-Clause</PackageLicenseExpression>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="WebPSharp.Tests" />
+  </ItemGroup>
+</Project>

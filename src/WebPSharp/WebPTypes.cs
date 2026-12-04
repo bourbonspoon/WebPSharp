@@ -1,0 +1,122 @@
+// WebPSharp - a pure C# port of libwebp.
+// Copyright (c) 2026 Tim Gunn and the WebPSharp contributors.
+// Portions Copyright (c) 2010 Google Inc. BSD-3-Clause: see LICENSE.
+
+using System;
+
+namespace WebPSharp
+{
+    /// <summary>Result of a decode, mirroring libwebp's VP8StatusCode.</summary>
+    public enum WebPStatus
+    {
+        Ok = 0,
+        OutOfMemory = 1,
+        InvalidParam = 2,
+        BitstreamError = 3,
+        UnsupportedFeature = 4,
+        Suspended = 5,
+        UserAbort = 6,
+        NotEnoughData = 7,
+    }
+
+    /// <summary>Thrown when a WebP file can't be read: the <see cref="Status"/> says why.</summary>
+    public sealed class WebPException : Exception
+    {
+        public WebPStatus Status { get; }
+
+        public WebPException(WebPStatus status, string? message = null)
+            : base(message ?? DefaultMessage(status))
+        {
+            Status = status;
+        }
+
+        static string DefaultMessage(WebPStatus status) => status switch
+        {
+            WebPStatus.OutOfMemory => "Out of memory.",
+            WebPStatus.InvalidParam => "Invalid parameter.",
+            WebPStatus.BitstreamError => "The WebP data is corrupt or not WebP.",
+            WebPStatus.UnsupportedFeature => "The WebP data uses a feature that isn't supported.",
+            WebPStatus.NotEnoughData => "The WebP data is truncated.",
+            _ => "WebP decoding failed (" + status + ").",
+        };
+    }
+
+    /// <summary>Byte layout of decoded pixels, in memory order.</summary>
+    public enum WebPPixelFormat
+    {
+        /// <summary>R, G, B, A - Unity's TextureFormat.RGBA32.</summary>
+        Rgba32,
+        /// <summary>B, G, R, A - Unity's TextureFormat.BGRA32, System.Drawing's Format32bppArgb.</summary>
+        Bgra32,
+        /// <summary>A, R, G, B - Unity's TextureFormat.ARGB32.</summary>
+        Argb32,
+        /// <summary>R, G, B - alpha dropped.</summary>
+        Rgb24,
+        /// <summary>B, G, R - alpha dropped.</summary>
+        Bgr24,
+    }
+
+    /// <summary>How the image data is compressed.</summary>
+    public enum WebPCompression
+    {
+        /// <summary>Unknown or mixed (animations can mix both).</summary>
+        Mixed = 0,
+        Lossy = 1,
+        Lossless = 2,
+    }
+
+    /// <summary>What a WebP file holds, read from its headers without decoding it.</summary>
+    public readonly struct WebPInfo
+    {
+        public int Width { get; }
+        public int Height { get; }
+        public bool HasAlpha { get; }
+        public bool HasAnimation { get; }
+        public WebPCompression Compression { get; }
+
+        public WebPInfo(int width, int height, bool hasAlpha, bool hasAnimation, WebPCompression compression)
+        {
+            Width = width;
+            Height = height;
+            HasAlpha = hasAlpha;
+            HasAnimation = hasAnimation;
+            Compression = compression;
+        }
+
+        public override string ToString() =>
+            $"{Width}x{Height} {Compression}{(HasAlpha ? " alpha" : "")}{(HasAnimation ? " animated" : "")}";
+    }
+
+    /// <summary>Options for decoding. The defaults match libwebp's (and dwebp's).</summary>
+    public sealed class WebPDecodeOptions
+    {
+        /// <summary>Write the bottom row first, as Unity's textures expect.</summary>
+        public bool FlipVertically { get; set; }
+
+        /// <summary>Multiply colour by alpha (premultiplied alpha). Ignored for formats without alpha.</summary>
+        public bool PremultiplyAlpha { get; set; }
+
+        /// <summary>Smooth chroma upsampling for lossy images (libwebp's default). Off is faster and blockier.</summary>
+        public bool FancyUpsampling { get; set; } = true;
+
+        internal static readonly WebPDecodeOptions Default = new WebPDecodeOptions();
+    }
+
+    /// <summary>A decoded image: tightly packed pixels, top row first unless decoded with FlipVertically.</summary>
+    public sealed class WebPImage
+    {
+        public int Width { get; }
+        public int Height { get; }
+        public WebPPixelFormat Format { get; }
+        public byte[] Pixels { get; }
+        public int Stride => Width * WebPDecoder.BytesPerPixel(Format);
+
+        public WebPImage(int width, int height, WebPPixelFormat format, byte[] pixels)
+        {
+            Width = width;
+            Height = height;
+            Format = format;
+            Pixels = pixels;
+        }
+    }
+}
