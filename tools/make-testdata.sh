@@ -11,7 +11,7 @@ OUT="$ROOT/testdata"
 mkdir -p "$OUT/bin" "$OUT/generated"
 
 # 1. Reference tools, built from a copy so the libwebp checkout stays clean.
-if [ ! -x "$OUT/bin/dwebp" ]; then
+if [ ! -x "$OUT/bin/dwebp" ] || [ ! -x "$OUT/bin/cwebp" ]; then
   rm -rf "$OUT/build" && mkdir -p "$OUT/build"
   (cd "$LIBWEBP" && tar cf - --exclude .git .) | (cd "$OUT/build" && tar xf -)
   PNGPREFIX=$(brew --prefix 2>/dev/null || echo /usr/local)
@@ -84,4 +84,96 @@ for f in "$OUT"/conformance/*.webp "$G"/*.webp; do
     fi
   fi
 done
+# 5. Encoder corpus: PAM sources and cwebp's output for each case in encode/cases.txt
+#    (name|source|cwebp args). The encoder must reproduce cwebp's bytes exactly.
+E="$OUT/encode"; rm -rf "$E"; mkdir -p "$E"
+src() { name=$1; shift; "$BIN/cwebp" -quiet -lossless -exact "$@" -o "$E/$name.tmp.webp" && "$BIN/dwebp" -quiet -pam "$E/$name.tmp.webp" -o "$E/$name.pam" && rm "$E/$name.tmp.webp"; }
+src photo -crop 4000 600 512 384 "$SRC/photo.png"
+src photo_odd -crop 1234 777 77 33 "$SRC/photo.png"
+src alpha -crop 0 0 400 307 "$SRC/alpha1.png"
+src noise -crop 100 100 256 200 "$SRC/noise.png"
+src peak "$SRC/peak.png"
+src grid "$SRC/grid.png"
+src tiny -crop 50 50 3 2 "$SRC/photo.png"
+src one -crop 9 9 1 1 "$SRC/alpha1.png"
+cat > "$E/cases.txt" <<'CASES'
+lossy_default|photo|
+lossy_q0|photo|-q 0
+lossy_q100|photo|-q 100
+lossy_m0|photo|-q 50 -m 0
+lossy_m1|photo|-q 50 -m 1
+lossy_m2|photo|-q 50 -m 2
+lossy_m3|photo|-q 50 -m 3
+lossy_m5|photo|-q 50 -m 5
+lossy_m6|photo|-q 50 -m 6
+lossy_sns0|photo|-q 80 -sns 0
+lossy_sns100|photo|-q 80 -sns 100
+lossy_f0|photo|-q 80 -f 0
+lossy_sharp5|photo|-q 80 -sharpness 5
+lossy_simple|photo|-q 80 -nostrong
+lossy_af|photo|-q 80 -af
+lossy_seg1|photo|-q 80 -segments 1
+lossy_seg2|photo|-q 80 -segments 2
+lossy_pass6|photo|-q 80 -pass 6
+lossy_size|photo|-size 12000
+lossy_psnr|photo|-psnr 38
+lossy_qrange|photo|-q 90 -qrange 20 60 -size 8000
+lossy_plimit|photo|-q 90 -partition_limit 70
+lossy_preset_photo|photo|-preset photo
+lossy_preset_drawing|photo|-preset drawing
+lossy_preset_text|photo|-preset text
+lossy_preset_icon|grid|-preset icon
+lossy_dither|photo|-q 60 -pre 2
+lossy_smooth|photo|-q 60 -pre 1
+lossy_jpeglike|photo|-jpeg_like
+lossy_lowmem|photo|-q 80 -low_memory
+lossy_sharpyuv|photo|-q 80 -sharp_yuv
+lossy_odd|photo_odd|-q 70
+lossy_tiny|tiny|-q 70
+lossy_one|one|-q 70
+lossy_peak|peak|-q 85 -m 6
+lossy_grid|grid|-q 40
+lossy_noise|noise|-q 75
+lossy_alpha|alpha|-q 75
+lossy_alpha_q50|alpha|-q 75 -alpha_q 50
+lossy_alpha_q0|alpha|-q 75 -alpha_q 0
+lossy_alpha_best|alpha|-q 75 -alpha_filter best
+lossy_alpha_none|alpha|-q 75 -alpha_filter none
+lossy_alpha_raw|alpha|-q 75 -alpha_method 0
+lossy_alpha_exact|alpha|-q 75 -exact
+lossy_alpha_m6|alpha|-q 75 -m 6 -alpha_filter best -alpha_q 80
+lossless_default|photo|-lossless
+lossless_z0|photo|-lossless -z 0
+lossless_z1|photo|-lossless -z 1
+lossless_z2|photo|-lossless -z 2
+lossless_z3|photo|-lossless -z 3
+lossless_z4|photo|-lossless -z 4
+lossless_z5|photo|-lossless -z 5
+lossless_z7|photo|-lossless -z 7
+lossless_z8|photo|-lossless -z 8
+lossless_z9|photo|-lossless -z 9
+lossless_q0m0|photo|-lossless -q 0 -m 0
+lossless_q100m6|peak|-lossless -q 100 -m 6
+lossless_alpha|alpha|-lossless
+lossless_alpha_exact|alpha|-lossless -exact
+lossless_alpha_z9|alpha|-lossless -z 9
+lossless_noise|noise|-lossless
+lossless_grid|grid|-lossless
+lossless_grid_z9|grid|-lossless -z 9
+lossless_odd|photo_odd|-lossless
+lossless_tiny|tiny|-lossless
+lossless_one|one|-lossless
+lossless_near60|photo|-near_lossless 60
+lossless_near0|photo|-near_lossless 0
+lossless_near40_alpha|alpha|-near_lossless 40
+lossless_hint_photo|photo|-lossless -hint photo
+lossless_hint_picture|photo|-lossless -hint picture
+lossless_hint_graph|grid|-lossless -hint graph
+lossless_lowmem|photo|-lossless -low_memory
+CASES
+while IFS='|' read -r name source args; do
+  [ -n "$name" ] || continue
+  "$BIN/cwebp" -quiet $args "$E/$source.pam" -o "$E/$name.webp" || echo "cwebp failed: $name"
+done < "$E/cases.txt"
+
 echo "testdata ready: $(ls "$OUT"/conformance/*.webp "$G"/*.webp | wc -l) files"
