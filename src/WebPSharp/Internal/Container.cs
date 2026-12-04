@@ -161,7 +161,8 @@ namespace WebPSharp.Internal
             h.Compression = WebPCompression.Mixed;
             h.Width = canvasWidth;
             h.Height = canvasHeight;
-            if (foundVp8x && animationPresent && infoOnly) return WebPStatus.Ok;
+            // An animation has no top-level bitstream: the demuxer handles its frames.
+            if (foundVp8x && animationPresent) return WebPStatus.Ok;
 
             if (remaining < FormatConstants.TagSize) return WebPStatus.NotEnoughData;
 

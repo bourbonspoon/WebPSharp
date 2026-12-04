@@ -60,7 +60,13 @@ namespace WebPSharp
             WebPHeaders h = ParseForDecode(data, offset, count);
             int stride = h.Width * BytesPerPixel(format);
             byte[] pixels = new byte[(long)stride * h.Height];
-            DecodeParsed(data, h, pixels, stride, format, options);
+            unsafe
+            {
+                fixed (byte* p = pixels)
+                {
+                    DecodeParsed(data, offset, count, h, p, pixels.Length, stride, format, options);
+                }
+            }
             return new WebPImage(h.Width, h.Height, format, pixels);
         }
 
@@ -83,7 +89,7 @@ namespace WebPSharp
             WebPHeaders h = ParseForDecode(data, offset, count);
             fixed (byte* p = output)
             {
-                DecodeParsed(data, h, p, output.Length, stride, format, options);
+                DecodeParsed(data, offset, count, h, p, output.Length, stride, format, options);
             }
             return new WebPInfo(h.Width, h.Height, h.HasAlpha, h.HasAnimation, h.Compression);
         }
@@ -94,7 +100,7 @@ namespace WebPSharp
             CheckRange(data, 0, data?.Length ?? 0);
             if (output == IntPtr.Zero) throw new ArgumentNullException(nameof(output));
             WebPHeaders h = ParseForDecode(data!, 0, data!.Length);
-            DecodeParsed(data, h, (byte*)output, outputLength, stride, format, options);
+            DecodeParsed(data, 0, data.Length, h, (byte*)output, outputLength, stride, format, options);
             return new WebPInfo(h.Width, h.Height, h.HasAlpha, h.HasAnimation, h.Compression);
         }
 
@@ -110,25 +116,52 @@ namespace WebPSharp
         {
             WebPStatus status = Container.ParseHeaders(data, offset, count, false, out WebPHeaders h);
             if (status != WebPStatus.Ok) throw new WebPException(status);
-            if (h.HasAnimation)
-                throw new WebPException(WebPStatus.UnsupportedFeature, "The WebP is animated: use WebPAnimationDecoder.");
             return h;
         }
 
-        static unsafe void DecodeParsed(byte[] data, in WebPHeaders h, byte[] output, int stride, WebPPixelFormat format, WebPDecodeOptions? options)
-        {
-            fixed (byte* p = output)
-            {
-                DecodeParsed(data, h, p, output.Length, stride, format, options);
-            }
-        }
-
-        internal static unsafe void DecodeParsed(byte[] data, in WebPHeaders h, byte* output, long outputLength, int stride, WebPPixelFormat format, WebPDecodeOptions? options)
+        static unsafe void DecodeParsed(byte[] data, int offset, int count, in WebPHeaders h, byte* output, long outputLength, int stride, WebPPixelFormat format, WebPDecodeOptions? options)
         {
             options ??= WebPDecodeOptions.Default;
             if (stride == 0) stride = h.Width * BytesPerPixel(format);
             var sink = new PixelSink(output, outputLength, stride, h.Width, h.Height, format, options.FlipVertically);
+            if (h.HasAnimation)
+            {
+                DecodeFirstAnimationFrame(data, offset, count, sink, options);
+                return;
+            }
             DecodeFrame(data, h.Offset, h.CompressedSize, h.IsLossless, h.AlphaOffset, h.AlphaSize, sink, options);
+        }
+
+        /// <summary>A still decode of an animation gives its first frame, composited on the canvas.</summary>
+        static void DecodeFirstAnimationFrame(byte[] data, int offset, int count, PixelSink sink, WebPDecodeOptions options)
+        {
+            bool bgra = sink.Format == WebPPixelFormat.Bgra32;
+            var anim = new WebPAnimationDecoder(data, offset, count, bgra ? WebPPixelFormat.Bgra32 : WebPPixelFormat.Rgba32, options.PremultiplyAlpha);
+            if (anim.CanvasWidth != sink.Width || anim.CanvasHeight != sink.Height) throw new WebPException(WebPStatus.BitstreamError);
+            anim.DecodeNextFrame();
+            ReadOnlySpan<byte> canvas = anim.Canvas;
+            int srcStride = sink.Width * 4;
+            for (int y = 0; y < sink.Height; y++)
+            {
+                ReadOnlySpan<byte> src = canvas.Slice(y * srcStride, srcStride);
+                Span<byte> dst = sink.Row(y);
+                switch (sink.Format)
+                {
+                    case WebPPixelFormat.Rgba32:
+                    case WebPPixelFormat.Bgra32:
+                        src.CopyTo(dst);
+                        break;
+                    case WebPPixelFormat.Argb32:
+                        for (int i = 0, o = 0; o < srcStride; i += 4, o += 4) { dst[i] = src[o + 3]; dst[i + 1] = src[o]; dst[i + 2] = src[o + 1]; dst[i + 3] = src[o + 2]; }
+                        break;
+                    case WebPPixelFormat.Rgb24:
+                        for (int i = 0, o = 0; o < srcStride; i += 3, o += 4) { dst[i] = src[o]; dst[i + 1] = src[o + 1]; dst[i + 2] = src[o + 2]; }
+                        break;
+                    case WebPPixelFormat.Bgr24:
+                        for (int i = 0, o = 0; o < srcStride; i += 3, o += 4) { dst[i] = src[o + 2]; dst[i + 1] = src[o + 1]; dst[i + 2] = src[o]; }
+                        break;
+                }
+            }
         }
 
         /// <summary>Decodes one VP8/VP8L bitstream (plus optional ALPH) into a sink. Shared with the animation decoder.</summary>
