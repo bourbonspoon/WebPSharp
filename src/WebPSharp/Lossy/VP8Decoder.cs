@@ -47,16 +47,29 @@ namespace WebPSharp.Lossy
         /// payload alphaData[alphaOffset..+alphaSize) is decoded with Alpha.AlphaDecoder and applied.
         /// Throws WebPException on error.
         /// </summary>
+        /// <remarks>
+        /// If <paramref name="scaled"/>, the sink's size is the output size and the picture is rescaled into it
+        /// (libwebp's io->use_scaling: EmitRescaledRGB / EmitRescaledAlphaRGB; fancy upsampling is off, and the
+        /// loop filter is bypassed for large downscales); otherwise the sink must be the picture's size.
+        /// </remarks>
         public static void DecodeImage(byte[] data, int offset, int size, byte[] alphaData, int alphaOffset, int alphaSize,
-                                       PixelSink sink, bool fancyUpsampling)
+                                       PixelSink sink, bool fancyUpsampling, bool scaled = false)
         {
             var dec = new VP8Decoder();
             dec.GetHeaders(data, offset, size);
-            if (dec._picWidth != sink.Width || dec._picHeight != sink.Height)
+            if (!scaled && (dec._picWidth != sink.Width || dec._picHeight != sink.Height))
                 throw new WebPException(WebPStatus.BitstreamError, "VP8 frame size doesn't match the container.");
             dec._sink = sink;
             dec._layout = RgbLayout.For(sink.Format);
             dec._fancy = fancyUpsampling;
+            if (scaled)
+            {
+                // WebPIoInitFromOptions: disable filter (only for large downscaling ratio), no fancy upsampling.
+                int w = dec._picWidth, h = dec._picHeight;
+                dec._bypassFiltering = sink.Width < w * 3 / 4 && sink.Height < h * 3 / 4;
+                dec._fancy = false;
+                dec.InitRGBRescaler();
+            }
             dec.EnterCritical();
             dec.InitFrame();
             dec.ParseFrame();
@@ -65,9 +78,39 @@ namespace WebPSharp.Lossy
             // so a corrupt alpha plane fails the decode either way.
             if (alphaOffset >= 0)
             {
-                byte[] plane = Alpha.AlphaDecoder.Decode(alphaData, alphaOffset, alphaSize, sink.Width, sink.Height);
+                byte[] plane = Alpha.AlphaDecoder.Decode(alphaData, alphaOffset, alphaSize, dec._picWidth, dec._picHeight);
                 if (plane == null) throw new WebPException(WebPStatus.BitstreamError, "Could not decode alpha data.");
-                if (sink.AlphaIndex >= 0) EmitAlpha(plane, sink);
+                if (sink.AlphaIndex >= 0)
+                {
+                    if (scaled) EmitRescaledAlpha(plane, dec._picWidth, dec._picHeight, sink);
+                    else EmitAlpha(plane, sink);
+                }
+            }
+        }
+
+        /// <summary>
+        /// EmitRescaledAlphaRGB + ExportAlpha: rescales the whole alpha plane into the alpha channel.
+        /// (libwebp streams it row batch by row batch; the rescaler's output doesn't depend on the batching.)
+        /// </summary>
+        static void EmitRescaledAlpha(byte[] plane, int width, int height, PixelSink sink)
+        {
+            var scaler = new WebPRescaler(width, height, sink.Width, sink.Height, 1);
+            int ai = sink.AlphaIndex, outW = sink.Width;
+            int j = 0, y = 0;
+            while (j < height)
+            {
+                int imported = scaler.Import(height - j, plane.AsSpan(j * width), width);
+                j += imported;
+                int exported = 0;
+                while (scaler.HasPendingOutput)
+                {
+                    scaler.ExportRow();
+                    Span<byte> row = sink.Row(y++);
+                    byte[] a = scaler.Dst;
+                    for (int x = 0, o = ai; x < outW; x++, o += 4) row[o] = a[x];
+                    exported++;
+                }
+                if (imported == 0 && exported == 0) throw new WebPException(WebPStatus.BitstreamError, "Rescaler out of step.");
             }
         }
 
@@ -154,6 +197,9 @@ namespace WebPSharp.Lossy
         PixelSink _sink = null!;
         RgbLayout _layout;
         bool _fancy;
+        bool _bypassFiltering;
+        WebPRescaler? _scalerY, _scalerU, _scalerV; // set when scaling (InitRGBRescaler)
+        int _lastY;                                 // WebPDecParams.last_y: output rows written so far
         byte[] _tmpY = Array.Empty<byte>(), _tmpU = Array.Empty<byte>(), _tmpV = Array.Empty<byte>();
 
         VP8Decoder()
@@ -999,6 +1045,9 @@ namespace WebPSharp.Lossy
         // VP8EnterCritical (no cropping: crop window = whole picture)
         void EnterCritical()
         {
+            // Disable filtering per user request (here: large downscales)
+            if (_bypassFiltering) _filterType = 0;
+
             int extraPixels = kFilterExtraRows[_filterType];
             if (_filterType == 2)
             {
@@ -1102,7 +1151,8 @@ namespace WebPSharp.Lossy
                 if (yStart < yEnd)
                 {
                     int mbH = yEnd - yStart;
-                    if (_fancy) EmitFancyRGB(ioY, ioU, ioV, yStart, mbH);
+                    if (_scalerY != null) _lastY += EmitRescaledRGB(ioY, ioU, ioV, mbH);
+                    else if (_fancy) EmitFancyRGB(ioY, ioU, ioV, yStart, mbH);
                     else EmitSampledRGB(ioY, ioU, ioV, yStart, mbH);
                 }
             }
@@ -1117,6 +1167,62 @@ namespace WebPSharp.Lossy
         }
 
         // ---------------------------------------------------------------- io_dec.c
+
+        // InitRGBRescaler: Y, U and V are each rescaled to the output size, then converted pixel by pixel.
+        void InitRGBRescaler()
+        {
+            int outW = _sink.Width, outH = _sink.Height;
+            int uvInWidth = (_picWidth + 1) >> 1;
+            int uvInHeight = (_picHeight + 1) >> 1;
+            _scalerY = new WebPRescaler(_picWidth, _picHeight, outW, outH, 1);
+            _scalerU = new WebPRescaler(uvInWidth, uvInHeight, outW, outH, 1);
+            _scalerV = new WebPRescaler(uvInWidth, uvInHeight, outW, outH, 1);
+        }
+
+        // EmitRescaledRGB: feeds mbH luma rows (and their chroma rows) to the rescalers, exports what's ready.
+        int EmitRescaledRGB(int ioY, int ioU, int ioV, int mbH)
+        {
+            WebPRescaler sy = _scalerY!, su = _scalerU!, sv = _scalerV!;
+            byte[] cache = _cache;
+            int yStride = _cacheYStride, uvStride = _cacheUVStride;
+            int uvMbH = (mbH + 1) >> 1;
+            int j = 0, uvJ = 0;
+            int numLinesOut = 0;
+            while (j < mbH)
+            {
+                int yLinesIn = sy.Import(mbH - j, cache.AsSpan(ioY + j * yStride), yStride);
+                j += yLinesIn;
+                int uLinesIn = 0;
+                if (su.NeededLines(uvMbH - uvJ) != 0)
+                {
+                    uLinesIn = su.Import(uvMbH - uvJ, cache.AsSpan(ioU + uvJ * uvStride), uvStride);
+                    int vLinesIn = sv.Import(uvMbH - uvJ, cache.AsSpan(ioV + uvJ * uvStride), uvStride);
+                    if (uLinesIn != vLinesIn) throw new WebPException(WebPStatus.BitstreamError, "Rescaler out of step.");
+                    uvJ += uLinesIn;
+                }
+                int exported = ExportRGB(_lastY + numLinesOut);
+                numLinesOut += exported;
+                if (yLinesIn == 0 && uLinesIn == 0 && exported == 0)
+                    throw new WebPException(WebPStatus.BitstreamError, "Rescaler out of step.");
+            }
+            return numLinesOut;
+        }
+
+        // ExportRGB: for RGB rescaling, U/V can be +1/-1 line from Y, hence the double test.
+        int ExportRGB(int yPos)
+        {
+            WebPRescaler sy = _scalerY!, su = _scalerU!, sv = _scalerV!;
+            int numLinesOut = 0;
+            while (sy.HasPendingOutput && su.HasPendingOutput)
+            {
+                sy.ExportRow();
+                su.ExportRow();
+                sv.ExportRow();
+                VP8Yuv.Yuv444Row(sy.Dst, su.Dst, sv.Dst, _sink.Row(yPos + numLinesOut), sy.DstWidth, _layout);
+                ++numLinesOut;
+            }
+            return numLinesOut;
+        }
 
         // Point-sampling U/V sampler (EmitSampledRGB + WebPSamplerProcessPlane).
         void EmitSampledRGB(int y, int u, int v, int mbY, int mbH)

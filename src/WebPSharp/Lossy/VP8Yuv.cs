@@ -59,6 +59,13 @@ namespace WebPSharp.Lossy
             if (l.A >= 0) dst[o + l.A] = 0xff;
         }
 
+        /// <summary>WebPYuv444ToRgb/Rgba/...: one Y, U and V sample per pixel (the rescaled path).</summary>
+        public static void Yuv444Row(byte[] y, byte[] u, byte[] v, Span<byte> dst, int len, in RgbLayout l)
+        {
+            int step = l.Step;
+            for (int i = 0, o = 0; i < len; i++, o += step) Put(y[i], u[i], v[i], dst, o, l);
+        }
+
         /// <summary>
         /// Point-sampling row (yuv.c ROW_FUNC): each u/v sample covers two pixels.
         /// </summary>

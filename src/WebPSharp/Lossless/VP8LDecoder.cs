@@ -109,6 +109,8 @@ namespace WebPSharp.Lossless
         readonly ushort[] _sorted = new ushort[HuffmanUtils.MaxCodeLengthsSize];
 
         PixelSink? _sink;
+        bool _scaled;
+        Internal.ArgbRescaler? _rescaler;
         Alpha.AlphaDecoder.ALPHDecoder? _alph;
 
         VP8LDecoder()
@@ -125,11 +127,16 @@ namespace WebPSharp.Lossless
 
         // ------------------------------------------------------------------ public entry
 
-        /// <summary>Decodes the VP8L bitstream data[offset..offset+size) into sink. Throws WebPException on error.</summary>
-        public static void DecodeImage(byte[] data, int offset, int size, PixelSink sink)
+        /// <summary>
+        /// Decodes the VP8L bitstream data[offset..offset+size) into sink. Throws WebPException on error.
+        /// If <paramref name="scaled"/>, the sink's size is the output size and rows are rescaled into it
+        /// (libwebp's io->use_scaling path); otherwise it must be the image's size.
+        /// </summary>
+        public static void DecodeImage(byte[] data, int offset, int size, PixelSink sink, bool scaled = false)
         {
             var dec = new VP8LDecoder();
             dec._sink = sink;
+            dec._scaled = scaled;
             if (!dec.DecodeHeader(data, offset, size) || !dec.DecodeImageInternal())
             {
                 WebPStatus s = dec.Status == WebPStatus.Ok ? WebPStatus.BitstreamError : dec.Status;
@@ -155,7 +162,7 @@ namespace WebPSharp.Lossless
         {
             _br.Init(data, offset, size);
             if (!ReadImageInfo(out int width, out int height, out _)) return SetError(WebPStatus.BitstreamError);
-            if (_sink != null && (width != _sink.Width || height != _sink.Height)) return SetError(WebPStatus.BitstreamError);
+            if (_sink != null && !_scaled && (width != _sink.Width || height != _sink.Height)) return SetError(WebPStatus.BitstreamError);
             _ioWidth = width;
             _ioHeight = height;
             return DecodeImageStream(width, height, true, out _);
@@ -165,6 +172,7 @@ namespace WebPSharp.Lossless
         bool DecodeImageInternal()
         {
             if (!AllocateInternalBuffers32b(_ioWidth)) return false;
+            if (_scaled) _rescaler = new Internal.ArgbRescaler(_ioWidth, _ioHeight, _sink!); // AllocateAndInitRescaler
             return DecodeImageData(_pixels, Width, Height, _ioHeight, ProcessMode.Rgba);
         }
 
@@ -744,11 +752,19 @@ namespace WebPSharp.Lossless
             if (numRows > 0)
             {
                 ApplyInverseTransforms(_lastRow, numRows, _pixels, _lastRow * Width);
-                PixelSink sink = _sink!;
-                int width = _ioWidth;
-                for (int k = 0; k < numRows; ++k)
+                if (_rescaler != null)
                 {
-                    sink.WriteArgbRow(_lastOutRow + k, _pixels, _argbCache + k * width, width);
+                    // EmitRescaledRowsRGBA: the rescaler writes the output rows itself.
+                    _rescaler.AddRows(_pixels, _argbCache, numRows);
+                }
+                else
+                {
+                    PixelSink sink = _sink!;
+                    int width = _ioWidth;
+                    for (int k = 0; k < numRows; ++k)
+                    {
+                        sink.WriteArgbRow(_lastOutRow + k, _pixels, _argbCache + k * width, width);
+                    }
                 }
                 _lastOutRow += numRows;
             }

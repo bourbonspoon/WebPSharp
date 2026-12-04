@@ -19,7 +19,15 @@ using WebPSharp;
 using WebPSharp.Unity;
 
 Texture2D tex = WebPTexture.Load(bytes);          // new texture
+Texture2D thumb = WebPTexture.Load(bytes, 256);    // long edge at most 256, scaled while decoding
 bool ok = existingTexture.LoadWebP(bytes);         // like ImageConversion.LoadImage
+bool anim = WebPTexture.IsAnimated(bytes);         // one header read
+
+// Decode off the main thread, upload on it (not on WebGL, which has no C# threads)
+WebPImage image = WebPTexture.CanDecodeOnBackgroundThread
+    ? await Task.Run(() => WebPTexture.DecodeForTexture(bytes, 1024))
+    : WebPTexture.DecodeForTexture(bytes, 1024);
+Texture2D big = WebPTexture.CreateTexture(image);  // main thread
 
 // Animation
 var anim = new WebPAnimationDecoder(bytes);

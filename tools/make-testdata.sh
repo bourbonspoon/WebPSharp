@@ -177,4 +177,7 @@ while IFS='|' read -r name source args; do
   "$BIN/cwebp" -quiet $args "$E/$source.pam" -o "$E/$name.webp" || echo "cwebp failed: $name"
 done < "$E/cases.txt"
 
+# 6. Scaled decoding references.
+"$ROOT/tools/make-scaled-testdata.sh"
+
 echo "testdata ready: $(ls "$OUT"/conformance/*.webp "$G"/*.webp | wc -l) files"

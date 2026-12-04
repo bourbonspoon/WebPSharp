@@ -35,6 +35,80 @@ namespace WebPSharp.Unity
         }
 
         /// <summary>
+        /// Decodes a WebP into a new RGBA32 texture whose long edge is at most <paramref name="maxSize"/> (aspect kept,
+        /// never enlarged). Scaling happens during the decode, so a huge image is never held at full size: use it
+        /// for thumbnails. Animated WebPs give their first frame.
+        /// </summary>
+        public static Texture2D Load(byte[] data, int maxSize, bool mipChain = false, bool linear = false, bool markNonReadable = false)
+        {
+            return CreateTexture(DecodeForTexture(data, maxSize), mipChain, linear, markNonReadable);
+        }
+
+        /// <summary>
+        /// The thread-safe half of loading: decodes (scaled so the long edge is at most <paramref name="maxSize"/>
+        /// if it's above 0) to RGBA32 rows in Unity's bottom-up order. Pass the result to <see cref="CreateTexture"/>
+        /// on the main thread. Throws <see cref="WebPException"/> if the data isn't a readable WebP.
+        /// </summary>
+        /// <example>
+        /// Decoding off the main thread, uploading on it:
+        /// <code>
+        /// async Task&lt;Texture2D&gt; LoadWebPAsync(byte[] bytes)
+        /// {
+        ///     WebPImage image = WebPTexture.CanDecodeOnBackgroundThread
+        ///         ? await Task.Run(() => WebPTexture.DecodeForTexture(bytes, 1024))
+        ///         : WebPTexture.DecodeForTexture(bytes, 1024);
+        ///     // Awaited from the main thread, this continues on the main thread (Unity's SynchronizationContext).
+        ///     return WebPTexture.CreateTexture(image);
+        /// }
+        /// </code>
+        /// </example>
+        public static WebPImage DecodeForTexture(byte[] data, int maxSize = 0)
+        {
+            var options = new WebPDecodeOptions { FlipVertically = true };
+            if (maxSize > 0)
+            {
+                WebPDecoder.FitWithin(WebPDecoder.GetInfo(data), maxSize, out int w, out int h);
+                options.ScaledWidth = w;
+                options.ScaledHeight = h;
+            }
+            return WebPDecoder.Decode(data, WebPPixelFormat.Rgba32, options);
+        }
+
+        /// <summary>
+        /// Uploads an image from <see cref="DecodeForTexture"/> (or any Rgba32 decode made with FlipVertically) into
+        /// a new RGBA32 texture. Main thread only, as all Texture2D calls.
+        /// </summary>
+        public static Texture2D CreateTexture(WebPImage image, bool mipChain = false, bool linear = false, bool markNonReadable = false)
+        {
+            if (image == null) throw new ArgumentNullException(nameof(image));
+            if (image.Format != WebPPixelFormat.Rgba32) throw new ArgumentException("Image must be Rgba32.", nameof(image));
+            var texture = new Texture2D(image.Width, image.Height, TextureFormat.RGBA32, mipChain, linear);
+            texture.GetPixelData<byte>(0).CopyFrom(image.Pixels);
+            texture.Apply(mipChain, markNonReadable);
+            return texture;
+        }
+
+        /// <summary>
+        /// False in WebGL builds, which have no C# threads: Task.Run gives no parallelism there (don't count on the
+        /// work running off the main thread), so call <see cref="DecodeForTexture"/> directly instead.
+        /// </summary>
+        public static bool CanDecodeOnBackgroundThread
+        {
+            get
+            {
+#if UNITY_WEBGL && !UNITY_EDITOR
+                return false;
+#else
+                return true;
+#endif
+            }
+        }
+
+        /// <summary>True if the bytes are an animated WebP (one header read, no decode).</summary>
+        public static bool IsAnimated(byte[] data) =>
+            data != null && WebPDecoder.TryGetInfo(data, out WebPInfo info) && info.HasAnimation;
+
+        /// <summary>
         /// Like ImageConversion.LoadImage for WebP: resizes <paramref name="texture"/> to the image (RGBA32) and fills it.
         /// Returns false if the data isn't a readable WebP (if its headers are fine but the image data is corrupt, the texture has already been resized).
         /// </summary>
@@ -61,10 +135,7 @@ namespace WebPSharp.Unity
         }
 
         /// <summary>True if the bytes look like a WebP file (RIFF....WEBP).</summary>
-        public static bool IsWebP(byte[] data) =>
-            data != null && data.Length >= 12 &&
-            data[0] == 'R' && data[1] == 'I' && data[2] == 'F' && data[3] == 'F' &&
-            data[8] == 'W' && data[9] == 'E' && data[10] == 'B' && data[11] == 'P';
+        public static bool IsWebP(byte[] data) => data != null && WebPDecoder.IsWebP(data);
 
         /// <summary>Copies an animation decoder's current canvas into a texture of the canvas size (RGBA32), ready to Apply.</summary>
         public static void CopyCanvasTo(this WebPAnimationDecoder decoder, Texture2D texture)

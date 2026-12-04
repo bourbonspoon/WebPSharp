@@ -96,8 +96,19 @@ namespace WebPSharp
         /// <summary>Multiply colour by alpha (premultiplied alpha). Ignored for formats without alpha.</summary>
         public bool PremultiplyAlpha { get; set; }
 
-        /// <summary>Smooth chroma upsampling for lossy images (libwebp's default). Off is faster and blockier.</summary>
+        /// <summary>Smooth chroma upsampling for lossy images (libwebp's default). Off is faster and blockier. Not used when scaling.</summary>
         public bool FancyUpsampling { get; set; } = true;
+
+        /// <summary>
+        /// Decode at this width instead of the image's own (libwebp's scaled_width): 0 = not scaled. If only one of
+        /// ScaledWidth/ScaledHeight is set, the other follows the aspect ratio. Scaling happens while decoding, so a
+        /// big image never exists at full size. Downscaling averages (box filter); upscaling is bilinear.
+        /// See <see cref="WebPDecoder.FitWithin"/> and <see cref="WebPDecoder.GetOutputSize"/>.
+        /// </summary>
+        public int ScaledWidth { get; set; }
+
+        /// <summary>Decode at this height (libwebp's scaled_height): 0 = not scaled, or follows ScaledWidth's aspect ratio.</summary>
+        public int ScaledHeight { get; set; }
 
         internal static readonly WebPDecodeOptions Default = new WebPDecodeOptions();
     }

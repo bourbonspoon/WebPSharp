@@ -23,6 +23,17 @@ namespace WebPSharp.Tests
             try
             {
                 WebPDecoder.Decode(data);
+            }
+            catch (WebPException) { }
+            try
+            {
+                // Scaled: a downscale (loop filter bypassed) and an odd upscale.
+                WebPDecoder.Decode(data, WebPPixelFormat.Rgba32, new WebPDecodeOptions { ScaledWidth = 7 });
+                WebPDecoder.Decode(data, WebPPixelFormat.Bgra32, new WebPDecodeOptions { ScaledWidth = 301, ScaledHeight = 13, PremultiplyAlpha = true });
+            }
+            catch (WebPException) { }
+            try
+            {
                 if (WebPDecoder.TryGetInfo(data, out var info) && info.HasAnimation)
                 {
                     var anim = new WebPAnimationDecoder(data);
