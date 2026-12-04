@@ -10,13 +10,14 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT="$ROOT/testdata"
 mkdir -p "$OUT/bin" "$OUT/generated"
 
-# 1. Reference tools, built from a copy so the libwebp checkout stays clean.
+# 1. Reference tools, built from a copy so the libwebp checkout stays clean. -ffp-contract=off: no fused
+#    multiply-add, so float maths rounds as C# (and x86 libwebp) does - the encoder corpus depends on it.
 if [ ! -x "$OUT/bin/dwebp" ] || [ ! -x "$OUT/bin/cwebp" ]; then
   rm -rf "$OUT/build" && mkdir -p "$OUT/build"
   (cd "$LIBWEBP" && tar cf - --exclude .git .) | (cd "$OUT/build" && tar xf -)
   PNGPREFIX=$(brew --prefix 2>/dev/null || echo /usr/local)
   (cd "$OUT/build" && make -f makefile.unix -j8 examples/dwebp examples/cwebp examples/img2webp examples/anim_dump examples/webpinfo \
-     EXTRA_FLAGS="-DWEBP_HAVE_PNG -I$PNGPREFIX/include -L$PNGPREFIX/lib" PNG_LIBS="-lpng -lz" >/dev/null)
+     EXTRA_FLAGS="-DWEBP_HAVE_PNG -ffp-contract=off -I$PNGPREFIX/include -L$PNGPREFIX/lib" PNG_LIBS="-lpng -lz" >/dev/null)
   for t in dwebp cwebp img2webp anim_dump webpinfo; do cp "$OUT/build/examples/$t" "$OUT/bin/"; done
 fi
 BIN="$OUT/bin"
