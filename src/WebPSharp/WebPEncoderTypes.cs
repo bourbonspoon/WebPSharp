@@ -122,7 +122,10 @@ namespace WebPSharp
         public bool LowMemory { get; set; }
         /// <summary>Near-lossless preprocessing: 0 (most loss) to 100 (off).</summary>
         public int NearLossless { get; set; } = 100;
-        /// <summary>Keep the RGB values under fully transparent pixels (otherwise they're simplified to compress better).</summary>
+        /// <summary>
+        /// Keep the RGB values under fully transparent pixels. Off (libwebp's default) they're simplified to compress
+        /// better - so even Lossless output only matches the input exactly where alpha &gt; 0 unless this is set.
+        /// </summary>
         public bool Exact { get; set; }
         /// <summary>Sharper (slower) RGB to YUV conversion for lossy.</summary>
         public bool UseSharpYuv { get; set; }

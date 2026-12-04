@@ -38,6 +38,8 @@ var photo = WebPEncoderOptions.FromPreset(WebPPreset.Photo, 85); // cwebp -prese
 
 `WebPEncoderOptions` is libwebp's `WebPConfig` field for field (`Method`, `SnsStrength`, `FilterStrength`,
 `AlphaQuality`, `NearLossless`, `Exact`, `UseSharpYuv`, `TargetSize`, ...), so cwebp's flags map straight across.
+As in libwebp, lossless keeps every visible pixel but simplifies the colour under fully transparent ones;
+set `Exact = true` (or `EncodeLossless(..., exact: true)`) to keep those too.
 
 ## Unity
 

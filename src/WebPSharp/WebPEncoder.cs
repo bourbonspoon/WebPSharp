@@ -40,10 +40,18 @@ namespace WebPSharp
             return writer.ToArray();
         }
 
-        /// <summary>Lossless encode at an effort level 0 (fastest) to 9 (smallest), as cwebp -lossless -z.</summary>
+        /// <summary>
+        /// Lossless encode at an effort level 0 (fastest) to 9 (smallest), as cwebp -lossless -z.
+        /// Every visible pixel is kept exactly; with <paramref name="exact"/> false (libwebp's default) the colour under
+        /// fully transparent pixels is not, as it's simplified to compress better. Pass true to keep it.
+        /// </summary>
         public static byte[] EncodeLossless(ReadOnlySpan<byte> pixels, int width, int height, WebPPixelFormat format,
-                                            int level = 6, int stride = 0, bool flipVertically = false) =>
-            Encode(pixels, width, height, format, WebPEncoderOptions.LosslessPreset(level), stride, flipVertically);
+                                            int level = 6, int stride = 0, bool flipVertically = false, bool exact = false)
+        {
+            WebPEncoderOptions options = WebPEncoderOptions.LosslessPreset(level);
+            options.Exact = exact;
+            return Encode(pixels, width, height, format, options, stride, flipVertically);
+        }
 
         /// <summary>Port of WebPEncode: options and dimensions already validated.</summary>
         internal static void Encode(WebPEncoderOptions config, WebPPicture pic, WebPWriter writer)

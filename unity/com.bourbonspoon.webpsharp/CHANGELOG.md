@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `WebPEncoder.EncodeLossless(..., exact: true)`; docs say plainly that lossless without `Exact` doesn't keep the
+  colour under fully transparent pixels (libwebp's default).
+
 ## 0.2.0
 
 - Encoding: `WebPEncoder.Encode` / `EncodeLossless` - lossy (with alpha) and lossless, every libwebp option

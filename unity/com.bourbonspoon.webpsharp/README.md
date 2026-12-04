@@ -33,7 +33,8 @@ Texture2D big = WebPTexture.CreateTexture(image);  // main thread
 
 // Encode (like EncodeToPNG; the texture must be readable)
 byte[] lossy = tex.EncodeToWebP(80);                    // quality 0-100, alpha kept
-byte[] lossless = tex.EncodeToWebP(lossless: true);
+byte[] lossless = tex.EncodeToWebP(lossless: true);    // colour under alpha=0 not kept (libwebp default)
+byte[] exact = tex.EncodeToWebP(new WebPEncoderOptions { Lossless = true, Exact = true }); // every byte kept
 byte[] tuned = tex.EncodeToWebP(WebPEncoderOptions.FromPreset(WebPPreset.Photo, 85));
 
 // Animation

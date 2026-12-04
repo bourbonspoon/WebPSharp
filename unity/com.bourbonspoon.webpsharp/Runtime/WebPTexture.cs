@@ -150,6 +150,9 @@ namespace WebPSharp.Unity
         /// <summary>
         /// Encodes a readable texture to WebP, like Texture2D.EncodeToPNG. Lossy at <paramref name="quality"/> (0-100)
         /// unless <paramref name="lossless"/>. Alpha is kept. Use the options overload for full control.
+        /// Lossless keeps every visible pixel exactly, but - as libwebp by default - not the colour under fully
+        /// transparent pixels (it's simplified to compress better). To keep that too, pass options with Exact = true:
+        /// <c>texture.EncodeToWebP(new WebPEncoderOptions { Lossless = true, Exact = true })</c>.
         /// </summary>
         public static byte[] EncodeToWebP(this Texture2D texture, float quality = 75, bool lossless = false) =>
             EncodeToWebP(texture, lossless ? WebPEncoderOptions.LosslessPreset() : new WebPEncoderOptions { Quality = quality });
