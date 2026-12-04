@@ -59,7 +59,9 @@ namespace WebPSharp
             CheckRange(data, offset, count);
             WebPHeaders h = ParseForDecode(data, offset, count);
             int stride = h.Width * BytesPerPixel(format);
-            byte[] pixels = new byte[(long)stride * h.Height];
+            long size = (long)stride * h.Height;
+            if (size > MaxArrayBytes) throw new WebPException(WebPStatus.OutOfMemory, $"A {h.Width}x{h.Height} image is too large for one array: use DecodeInto with native memory.");
+            byte[] pixels = new byte[size];
             unsafe
             {
                 fixed (byte* p = pixels)
@@ -105,6 +107,9 @@ namespace WebPSharp
         }
 
         // ---------------------------------------------------------------- internals
+
+        // Largest byte[] .NET allows.
+        const long MaxArrayBytes = 0x7FFFFFC7;
 
         static void CheckRange(byte[]? data, int offset, int count)
         {
