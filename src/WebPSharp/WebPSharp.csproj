@@ -7,7 +7,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RootNamespace>WebPSharp</RootNamespace>
     <AssemblyName>WebPSharp</AssemblyName>
-    <Version>0.3.0</Version>
+    <Version>0.4.0</Version>
     <Authors>Tim Gunn</Authors>
     <Description>A pure C# port of libwebp: WebP decoding and encoding with no native code.</Description>
     <PackageLicenseExpression>BSD-3-Clause</PackageLicenseExpression>

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 - Animation encoding: `WebPAnimationEncoder` (libwebp's WebPAnimEncoder) with `WebPAnimationEncoderOptions`
   (loop count, background colour, `MinimizeSize`, `KeyframeMin`/`KeyframeMax`, `AllowMixed`) -
