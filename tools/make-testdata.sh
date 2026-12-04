@@ -183,4 +183,7 @@ done < "$E/cases.txt"
 # 7. Cropped decoding references.
 "$ROOT/tools/make-crop-testdata.sh"
 
+# 8. Metadata (cwebp -metadata) and mux (webpmux) references.
+"$ROOT/tools/make-metadata-testdata.sh" "$LIBWEBP"
+
 echo "testdata ready: $(ls "$OUT"/conformance/*.webp "$G"/*.webp | wc -l) files"

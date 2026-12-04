@@ -41,6 +41,18 @@ namespace WebPSharp
         }
 
         /// <summary>
+        /// As <see cref="Encode(ReadOnlySpan{byte}, int, int, WebPPixelFormat, WebPEncoderOptions?, int, bool)"/>, with
+        /// an ICC profile, EXIF and/or XMP added: the bytes are cwebp -metadata all's (VP8X, ICCP, image, EXIF, XMP).
+        /// Null or empty fields are left out; null <paramref name="metadata"/> writes none.
+        /// </summary>
+        public static byte[] Encode(ReadOnlySpan<byte> pixels, int width, int height, WebPPixelFormat format,
+                                    WebPEncoderOptions? options, WebPMetadata? metadata, int stride = 0, bool flipVertically = false)
+        {
+            byte[] webp = Encode(pixels, width, height, format, options, stride, flipVertically);
+            return WebPMetadata.WriteWebPWithMetadata(webp, width, height, metadata);
+        }
+
+        /// <summary>
         /// Lossless encode at an effort level 0 (fastest) to 9 (smallest), as cwebp -lossless -z.
         /// Every visible pixel is kept exactly; with <paramref name="exact"/> false (libwebp's default) the colour under
         /// fully transparent pixels is not, as it's simplified to compress better. Pass true to keep it.

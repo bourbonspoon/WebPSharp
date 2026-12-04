@@ -1,6 +1,6 @@
 {
   "name": "com.bourbonspoon.webpsharp",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "displayName": "WebPSharp",
   "description": "WebP in pure C#: a port of libwebp with no native plugins, so it runs on every platform Unity builds for, WebGL and iOS included. Decode (lossy, lossless, alpha, animation, scaled) straight into a Texture2D; encode lossy or lossless with every libwebp option.",
   "unity": "2021.2",
