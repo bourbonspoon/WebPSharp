@@ -1,14 +1,15 @@
 # WebPSharp
 
-A pure C# port of Google's [libwebp](https://chromium.googlesource.com/webm/libwebp) decoder. One dependency-free
+A pure C# port of Google's [libwebp](https://chromium.googlesource.com/webm/libwebp): WebP decoding and encoding. One dependency-free
 DLL (netstandard2.1) with no native code, so it runs anywhere .NET does: Unity on every platform (WebGL and iOS
 included, where native plugins are a chore), .NET Core 3+, .NET 5+.
 
 - Lossy (VP8), lossless (VP8L), alpha and animation
 - Scaling while decoding (bit-exact with `dwebp -resize`), for thumbnails of big images
 - Bit-exact with libwebp 1.6.0: every image in Google's conformance corpus decodes to the same bytes as `dwebp`
+- Encoding, lossy (with alpha) and lossless, with every libwebp option: byte-identical to libwebp's `cwebp`
 - Memory-safe: internal buffers are managed arrays, so a malformed file throws instead of corrupting memory
-- Encoding is planned
+- Not yet: encoding animations, metadata (ICC/EXIF/XMP) chunks
 
 ## Use
 
@@ -28,7 +29,15 @@ WebPDecoder.DecodeInto(bytes, mySpan, WebPPixelFormat.Rgba32); // into your own 
 var anim = new WebPAnimationDecoder(bytes);                  // animated WebP
 while (anim.DecodeNextFrame())
     Show(anim.Canvas, anim.FrameDuration);
+
+byte[] webp = WebPEncoder.Encode(rgba, width, height, WebPPixelFormat.Rgba32,
+                  new WebPEncoderOptions { Quality = 80 });  // lossy; libwebp defaults otherwise
+byte[] lossless = WebPEncoder.EncodeLossless(rgba, width, height, WebPPixelFormat.Rgba32, level: 9);
+var photo = WebPEncoderOptions.FromPreset(WebPPreset.Photo, 85); // cwebp -preset photo -q 85
 ```
+
+`WebPEncoderOptions` is libwebp's `WebPConfig` field for field (`Method`, `SnsStrength`, `FilterStrength`,
+`AlphaQuality`, `NearLossless`, `Exact`, `UseSharpYuv`, `TargetSize`, ...), so cwebp's flags map straight across.
 
 ## Unity
 
@@ -45,7 +54,7 @@ Then `WebPTexture.Load(bytes)` (or `Load(bytes, maxSize)` for a thumbnail) or `t
 
 ```sh
 dotnet build -c Release
-tools/make-testdata.sh /path/to/libwebp   # builds dwebp, fetches the conformance corpus, makes reference decodes
+tools/make-testdata.sh /path/to/libwebp   # builds dwebp/cwebp, fetches the conformance corpus, makes references
 dotnet test
 tools/build-unity.sh                      # refreshes the DLL in the Unity package
 ```

@@ -256,9 +256,6 @@ namespace WebPSharp.Lossy
             return false;
         }
 
-        /// <summary>Test hook, not part of libwebp: when set, used as the ALPH payload instead of calling the alpha encoder,
-        /// so the VP8X/VP8 parts of transparent images can be checked against cwebp on their own.</summary>
-        [ThreadStatic] internal static byte[]? TestAlphaOverride;
 
         bool VP8EncStartAlpha()
         {
@@ -269,7 +266,7 @@ namespace WebPSharp.Lossy
                 int filter = config.AlphaFiltering == 0 ? WEBP_FILTER_NONE
                            : config.AlphaFiltering == 1 ? WEBP_FILTER_FAST
                                                         : WEBP_FILTER_BEST;
-                byte[]? data = TestAlphaOverride ?? Alpha.AlphaEncoder.EncodeAlpha(pic, config.AlphaQuality, config.AlphaCompression ? 1 : 0, filter, effort_level);
+                byte[]? data = Alpha.AlphaEncoder.EncodeAlpha(pic, config.AlphaQuality, config.AlphaCompression ? 1 : 0, filter, effort_level);
                 if (data == null) return false;
                 alpha_data = data;
             }

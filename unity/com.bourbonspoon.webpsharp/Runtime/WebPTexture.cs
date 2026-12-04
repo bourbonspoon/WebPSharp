@@ -147,6 +147,35 @@ namespace WebPSharp.Unity
             decoder.CopyCanvasTo(PixelSpan(texture), flipVertically: true);
         }
 
+        /// <summary>
+        /// Encodes a readable texture to WebP, like Texture2D.EncodeToPNG. Lossy at <paramref name="quality"/> (0-100)
+        /// unless <paramref name="lossless"/>. Alpha is kept. Use the options overload for full control.
+        /// </summary>
+        public static byte[] EncodeToWebP(this Texture2D texture, float quality = 75, bool lossless = false) =>
+            EncodeToWebP(texture, lossless ? WebPEncoderOptions.LosslessPreset() : new WebPEncoderOptions { Quality = quality });
+
+        /// <summary>Encodes a readable texture to WebP with the given options (thread-safe once the pixels are read; this reads them on the calling thread).</summary>
+        public static byte[] EncodeToWebP(this Texture2D texture, WebPEncoderOptions options)
+        {
+            if (texture == null) throw new ArgumentNullException(nameof(texture));
+            if (texture.format == TextureFormat.RGBA32)
+            {
+                return WebPEncoder.Encode(PixelSpan(texture), texture.width, texture.height, WebPPixelFormat.Rgba32, options, 0, flipVertically: true);
+            }
+            if (texture.format == TextureFormat.BGRA32)
+            {
+                return WebPEncoder.Encode(PixelSpan(texture), texture.width, texture.height, WebPPixelFormat.Bgra32, options, 0, flipVertically: true);
+            }
+            if (texture.format == TextureFormat.RGB24)
+            {
+                return WebPEncoder.Encode(PixelSpan(texture), texture.width, texture.height, WebPPixelFormat.Rgb24, options, 0, flipVertically: true);
+            }
+            // Any other readable format: let Unity convert to Color32 (R, G, B, A bytes).
+            Color32[] pixels = texture.GetPixels32();
+            ReadOnlySpan<byte> bytes = System.Runtime.InteropServices.MemoryMarshal.AsBytes(pixels.AsSpan());
+            return WebPEncoder.Encode(bytes, texture.width, texture.height, WebPPixelFormat.Rgba32, options, 0, flipVertically: true);
+        }
+
         // Decodes straight into the texture's own memory: no intermediate pixel array.
         static void DecodeIntoTexture(byte[] data, Texture2D texture)
         {
