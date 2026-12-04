@@ -180,4 +180,7 @@ done < "$E/cases.txt"
 # 6. Scaled decoding references.
 "$ROOT/tools/make-scaled-testdata.sh"
 
+# 7. Metadata (cwebp -metadata) and mux (webpmux) references.
+"$ROOT/tools/make-metadata-testdata.sh" "$LIBWEBP"
+
 echo "testdata ready: $(ls "$OUT"/conformance/*.webp "$G"/*.webp | wc -l) files"

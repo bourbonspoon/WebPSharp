@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Metadata: `WebPMetadata` (ICC profile, EXIF, XMP) - `Read`/`TryRead`, `Apply` (as `webpmux -set`/`-strip`), and
+  `WebPEncoder.Encode(..., options, metadata)` (byte-identical to `cwebp -metadata`). Unity:
+  `texture.EncodeToWebP(options, metadata)`.
+- `WebPMux`: a port of libwebp's mux - read, edit and assemble chunks, images and animation frames from existing
+  WebP bitstreams, byte-identical to `webpmux`. Errors throw `WebPMuxException` (`WebPMuxError`).
 - `WebPEncoder.EncodeLossless(..., exact: true)`; docs say plainly that lossless without `Exact` doesn't keep the
   colour under fully transparent pixels (libwebp's default).
 

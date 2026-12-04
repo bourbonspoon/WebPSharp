@@ -36,6 +36,7 @@ byte[] lossy = tex.EncodeToWebP(80);                    // quality 0-100, alpha 
 byte[] lossless = tex.EncodeToWebP(lossless: true);    // colour under alpha=0 not kept (libwebp default)
 byte[] exact = tex.EncodeToWebP(new WebPEncoderOptions { Lossless = true, Exact = true }); // every byte kept
 byte[] tuned = tex.EncodeToWebP(WebPEncoderOptions.FromPreset(WebPPreset.Photo, 85));
+byte[] tagged = tex.EncodeToWebP(null, new WebPMetadata { Icc = iccProfile }); // + ICC/EXIF/XMP, as cwebp -metadata
 
 // Animation
 var anim = new WebPAnimationDecoder(bytes);

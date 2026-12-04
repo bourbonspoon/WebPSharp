@@ -8,8 +8,10 @@ included, where native plugins are a chore), .NET Core 3+, .NET 5+.
 - Scaling while decoding (bit-exact with `dwebp -resize`), for thumbnails of big images
 - Bit-exact with libwebp 1.6.0: every image in Google's conformance corpus decodes to the same bytes as `dwebp`
 - Encoding, lossy (with alpha) and lossless, with every libwebp option: byte-identical to libwebp's `cwebp`
+- Metadata (ICC profile, EXIF, XMP) and container editing: libwebp's mux (`WebPMux`), byte-identical to `webpmux`
+  and `cwebp -metadata`
 - Memory-safe: internal buffers are managed arrays, so a malformed file throws instead of corrupting memory
-- Not yet: encoding animations, metadata (ICC/EXIF/XMP) chunks
+- Not yet: encoding animations from pixels (frames that are already .webp can be assembled with `WebPMux`)
 
 ## Use
 
@@ -34,6 +36,17 @@ byte[] webp = WebPEncoder.Encode(rgba, width, height, WebPPixelFormat.Rgba32,
                   new WebPEncoderOptions { Quality = 80 });  // lossy; libwebp defaults otherwise
 byte[] lossless = WebPEncoder.EncodeLossless(rgba, width, height, WebPPixelFormat.Rgba32, level: 9);
 var photo = WebPEncoderOptions.FromPreset(WebPPreset.Photo, 85); // cwebp -preset photo -q 85
+
+var meta = new WebPMetadata { Icc = iccProfile, Exif = exif, Xmp = xmp };
+byte[] tagged = WebPEncoder.Encode(rgba, width, height, WebPPixelFormat.Rgba32, options, meta); // cwebp -metadata all
+WebPMetadata read = WebPMetadata.Read(tagged);               // null where a chunk is missing
+byte[] stripped = WebPMetadata.Apply(tagged, new WebPMetadata { Exif = Array.Empty<byte>() }); // webpmux -strip exif
+
+var mux = new WebPMux();                                     // libwebp's WebPMux: chunks, frames, canvas
+mux.PushFrame(new WebPMuxFrame { Bitstream = frame1Webp, Duration = 100 });
+mux.PushFrame(new WebPMuxFrame { Bitstream = frame2Webp, Duration = 100, XOffset = 16, YOffset = 8 });
+mux.SetAnimationParams(new WebPMuxAnimParams(0xFFFFFFFF, loopCount: 0));
+byte[] animated = mux.Assemble();                            // as webpmux -frame ... -loop 0
 ```
 
 `WebPEncoderOptions` is libwebp's `WebPConfig` field for field (`Method`, `SnsStrength`, `FilterStrength`,

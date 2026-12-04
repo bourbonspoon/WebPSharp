@@ -158,25 +158,31 @@ namespace WebPSharp.Unity
             EncodeToWebP(texture, lossless ? WebPEncoderOptions.LosslessPreset() : new WebPEncoderOptions { Quality = quality });
 
         /// <summary>Encodes a readable texture to WebP with the given options (thread-safe once the pixels are read; this reads them on the calling thread).</summary>
-        public static byte[] EncodeToWebP(this Texture2D texture, WebPEncoderOptions options)
+        public static byte[] EncodeToWebP(this Texture2D texture, WebPEncoderOptions options) => EncodeToWebP(texture, options, null);
+
+        /// <summary>
+        /// As <see cref="EncodeToWebP(Texture2D, WebPEncoderOptions)"/>, adding an ICC profile, EXIF and/or XMP
+        /// (as cwebp -metadata). Null options means the defaults (lossy, quality 75); null metadata adds none.
+        /// </summary>
+        public static byte[] EncodeToWebP(this Texture2D texture, WebPEncoderOptions options, WebPMetadata metadata)
         {
             if (texture == null) throw new ArgumentNullException(nameof(texture));
             if (texture.format == TextureFormat.RGBA32)
             {
-                return WebPEncoder.Encode(PixelSpan(texture), texture.width, texture.height, WebPPixelFormat.Rgba32, options, 0, flipVertically: true);
+                return WebPEncoder.Encode(PixelSpan(texture), texture.width, texture.height, WebPPixelFormat.Rgba32, options, metadata, 0, flipVertically: true);
             }
             if (texture.format == TextureFormat.BGRA32)
             {
-                return WebPEncoder.Encode(PixelSpan(texture), texture.width, texture.height, WebPPixelFormat.Bgra32, options, 0, flipVertically: true);
+                return WebPEncoder.Encode(PixelSpan(texture), texture.width, texture.height, WebPPixelFormat.Bgra32, options, metadata, 0, flipVertically: true);
             }
             if (texture.format == TextureFormat.RGB24)
             {
-                return WebPEncoder.Encode(PixelSpan(texture), texture.width, texture.height, WebPPixelFormat.Rgb24, options, 0, flipVertically: true);
+                return WebPEncoder.Encode(PixelSpan(texture), texture.width, texture.height, WebPPixelFormat.Rgb24, options, metadata, 0, flipVertically: true);
             }
             // Any other readable format: let Unity convert to Color32 (R, G, B, A bytes).
             Color32[] pixels = texture.GetPixels32();
             ReadOnlySpan<byte> bytes = System.Runtime.InteropServices.MemoryMarshal.AsBytes(pixels.AsSpan());
-            return WebPEncoder.Encode(bytes, texture.width, texture.height, WebPPixelFormat.Rgba32, options, 0, flipVertically: true);
+            return WebPEncoder.Encode(bytes, texture.width, texture.height, WebPPixelFormat.Rgba32, options, metadata, 0, flipVertically: true);
         }
 
         // Decodes straight into the texture's own memory: no intermediate pixel array.
