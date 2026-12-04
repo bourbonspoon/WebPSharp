@@ -1,0 +1,27 @@
+# Publishes BourbonSpoon.WebPSharp to nuget.org when a release tag (v*) is pushed.
+# Needs the repository secret NUGET_API_KEY (a nuget.org key with push rights for BourbonSpoon.*).
+# Run it by hand (Actions > Publish to NuGet > Run workflow, choosing a tag) to publish an existing release.
+name: Publish to NuGet
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Check the tag matches the project version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          v=$(grep -oP '(?<=<Version>)[^<]+' src/WebPSharp/WebPSharp.csproj)
+          [ "v$v" = "${GITHUB_REF_NAME}" ] || { echo "Tag ${GITHUB_REF_NAME} but project version $v"; exit 1; }
+      - run: dotnet pack src/WebPSharp -c Release -o out
+      - run: dotnet nuget push "out/*.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+        env:
+          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}

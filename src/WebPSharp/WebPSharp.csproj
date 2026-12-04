@@ -11,9 +11,27 @@
     <Authors>Tim Gunn</Authors>
     <Description>A pure C# port of libwebp: WebP decoding and encoding with no native code.</Description>
     <PackageLicenseExpression>BSD-3-Clause</PackageLicenseExpression>
+    <!-- NuGet: "WebPSharp" is taken there by an unrelated package. -->
+    <PackageId>BourbonSpoon.WebPSharp</PackageId>
+    <Title>WebPSharp</Title>
+    <Copyright>Copyright (c) 2026 Tim Gunn and the WebPSharp contributors. Portions Copyright (c) 2010 Google Inc.</Copyright>
+    <PackageTags>webp;image;decoder;encoder;libwebp;vp8;vp8l;animation;unity;managed</PackageTags>
+    <PackageProjectUrl>https://github.com/bourbonspoon/WebPSharp</PackageProjectUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageReleaseNotes>https://github.com/bourbonspoon/WebPSharp/releases</PackageReleaseNotes>
+    <RepositoryUrl>https://github.com/bourbonspoon/WebPSharp.git</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
   </PropertyGroup>
+  <ItemGroup>
+    <None Include="../../README.md" Pack="true" PackagePath="/" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="/" />
+    <None Include="../../PATENTS" Pack="true" PackagePath="/" />
+  </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="WebPSharp.Tests" />
   </ItemGroup>

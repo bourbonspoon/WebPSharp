@@ -14,6 +14,11 @@ included, where native plugins are a chore), .NET Core 3+, .NET 5+.
   and `cwebp -metadata`
 - Memory-safe: internal buffers are managed arrays, so a malformed file throws instead of corrupting memory
 
+## Install
+
+.NET: `dotnet add package BourbonSpoon.WebPSharp` (the namespace and DLL are `WebPSharp`). Or download
+`WebPSharp.dll` from [the releases](https://github.com/bourbonspoon/WebPSharp/releases). Unity: see [below](#unity).
+
 ## Use
 
 ```csharp
@@ -77,7 +82,7 @@ https://github.com/bourbonspoon/WebPSharp.git?path=/unity/com.bourbonspoon.webps
 ```
 
 Then `WebPTexture.Load(bytes)` (or `Load(bytes, maxSize)` for a thumbnail) or `texture.LoadWebP(bytes)`;
-`WebPTexture.DecodeForTexture` + `CreateTexture` split the decode (any thread) from the upload (main thread). See [the package README](unity/com.bourbonspoon.webpsharp/README.md).
+`WebPTexture.DecodeForTexture` + `CreateTexture` split the decode (any thread) from the upload (main thread). See [the package README](https://github.com/bourbonspoon/WebPSharp/blob/main/unity/com.bourbonspoon.webpsharp/README.md).
 
 ## Building and testing
 
@@ -91,4 +96,4 @@ tools/build-unity.sh                      # refreshes the DLL in the Unity packa
 ## Licence
 
 BSD-3-Clause, as libwebp. Portions Copyright (c) 2010 Google Inc. Google's patent grant for libwebp is in
-[PATENTS](PATENTS).
+[PATENTS](https://github.com/bourbonspoon/WebPSharp/blob/main/PATENTS).
