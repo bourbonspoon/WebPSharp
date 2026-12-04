@@ -30,21 +30,22 @@ namespace WebPSharp.Internal
         }
 
         /// <summary>
-        /// EmitRescaledRowsRGBA: takes numRows rows of SrcWidth pixels from rows[offset..] (stride = SrcWidth).
-        /// The rows are premultiplied in place.
+        /// EmitRescaledRowsRGBA: takes numRows rows of SrcWidth pixels from rows[offset..], <paramref name="stride"/>
+        /// pixels apart (0 = SrcWidth). The rows are premultiplied in place.
         /// </summary>
-        public void AddRows(uint[] rows, int offset, int numRows)
+        public void AddRows(uint[] rows, int offset, int numRows, int stride = 0)
         {
             int width = _rescaler.SrcWidth;
+            if (stride == 0) stride = width;
             int numLinesIn = 0;
             while (numLinesIn < numRows)
             {
-                int rowIn = offset + numLinesIn * width;
+                int rowIn = offset + numLinesIn * stride;
                 int linesLeft = numRows - numLinesIn;
                 int neededLines = _rescaler.NeededLines(linesLeft);
-                for (int n = 0; n < neededLines; n++) MultARGBRow(rows, rowIn + n * width, width, false);
-                ReadOnlySpan<byte> bytes = MemoryMarshal.AsBytes(new ReadOnlySpan<uint>(rows, rowIn, neededLines * width));
-                int linesImported = _rescaler.Import(neededLines, bytes, width * 4);
+                for (int n = 0; n < neededLines; n++) MultARGBRow(rows, rowIn + n * stride, width, false);
+                ReadOnlySpan<byte> bytes = MemoryMarshal.AsBytes(new ReadOnlySpan<uint>(rows, rowIn, neededLines == 0 ? 0 : (neededLines - 1) * stride + width));
+                int linesImported = _rescaler.Import(neededLines, bytes, stride * 4);
                 if (linesImported != neededLines) throw new WebPException(WebPStatus.BitstreamError, "Rescaler out of step.");
                 numLinesIn += linesImported;
                 Export();

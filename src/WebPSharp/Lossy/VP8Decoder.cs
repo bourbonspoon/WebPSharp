@@ -4,8 +4,8 @@
 //
 // Ported from libwebp src/dec/vp8_dec.c, src/dec/frame_dec.c, src/dec/tree_dec.c,
 // src/dec/quant_dec.c, src/dec/vp8i_dec.h and src/dec/io_dec.c (EmitFancyRGB,
-// EmitSampledRGB, EmitAlphaRGB). Single-threaded, no cropping, scaling or dithering:
-// the same path dwebp takes by default.
+// EmitSampledRGB, EmitAlphaRGB, the rescaling emitters). Single-threaded, no dithering; cropping
+// (FinishRow's crop window, VP8EnterCritical's filter limits) and scaling as libwebp.
 
 using System;
 using WebPSharp.Internal;
@@ -50,14 +50,21 @@ namespace WebPSharp.Lossy
         /// <remarks>
         /// If <paramref name="scaled"/>, the sink's size is the output size and the picture is rescaled into it
         /// (libwebp's io->use_scaling: EmitRescaledRGB / EmitRescaledAlphaRGB; fancy upsampling is off, and the
-        /// loop filter is bypassed for large downscales); otherwise the sink must be the picture's size.
+        /// loop filter is bypassed for large downscales); otherwise the sink must be the crop window's size.
+        /// <paramref name="crop"/> is applied first (io->use_cropping; its corner snaps to even coordinates), and
+        /// only the macroblocks the window needs are decoded and filtered, as libwebp does.
         /// </remarks>
         public static void DecodeImage(byte[] data, int offset, int size, byte[] alphaData, int alphaOffset, int alphaSize,
-                                       PixelSink sink, bool fancyUpsampling, bool scaled = false)
+                                       PixelSink sink, bool fancyUpsampling, bool scaled = false, CropRequest crop = default)
         {
             var dec = new VP8Decoder();
             dec.GetHeaders(data, offset, size);
-            if (!scaled && (dec._picWidth != sink.Width || dec._picHeight != sink.Height))
+            CropWindow win = crop.Resolve(dec._picWidth, dec._picHeight, snapEven: true);
+            dec._cropLeft = win.Left;
+            dec._cropTop = win.Top;
+            dec._cropRight = win.Right;
+            dec._cropBottom = win.Bottom;
+            if (!scaled && (win.Width != sink.Width || win.Height != sink.Height))
                 throw new WebPException(WebPStatus.BitstreamError, "VP8 frame size doesn't match the container.");
             dec._sink = sink;
             dec._layout = RgbLayout.For(sink.Format);
@@ -78,28 +85,30 @@ namespace WebPSharp.Lossy
             // so a corrupt alpha plane fails the decode either way.
             if (alphaOffset >= 0)
             {
-                byte[] plane = Alpha.AlphaDecoder.Decode(alphaData, alphaOffset, alphaSize, dec._picWidth, dec._picHeight);
+                byte[] plane = Alpha.AlphaDecoder.Decode(alphaData, alphaOffset, alphaSize, dec._picWidth, dec._picHeight, win.Bottom);
                 if (plane == null) throw new WebPException(WebPStatus.BitstreamError, "Could not decode alpha data.");
                 if (sink.AlphaIndex >= 0)
                 {
-                    if (scaled) EmitRescaledAlpha(plane, dec._picWidth, dec._picHeight, sink);
-                    else EmitAlpha(plane, sink);
+                    if (scaled) EmitRescaledAlpha(plane, dec._picWidth, win, sink);
+                    else EmitAlpha(plane, dec._picWidth, win, sink);
                 }
             }
         }
 
         /// <summary>
-        /// EmitRescaledAlphaRGB + ExportAlpha: rescales the whole alpha plane into the alpha channel.
+        /// EmitRescaledAlphaRGB + ExportAlpha: rescales the crop window of the alpha plane into the alpha channel.
         /// (libwebp streams it row batch by row batch; the rescaler's output doesn't depend on the batching.)
         /// </summary>
-        static void EmitRescaledAlpha(byte[] plane, int width, int height, PixelSink sink)
+        static void EmitRescaledAlpha(byte[] plane, int width, CropWindow win, PixelSink sink)
         {
-            var scaler = new WebPRescaler(width, height, sink.Width, sink.Height, 1);
+            int height = win.Height;
+            var scaler = new WebPRescaler(win.Width, height, sink.Width, sink.Height, 1);
             int ai = sink.AlphaIndex, outW = sink.Width;
+            int start = win.Top * width + win.Left;
             int j = 0, y = 0;
             while (j < height)
             {
-                int imported = scaler.Import(height - j, plane.AsSpan(j * width), width);
+                int imported = scaler.Import(height - j, plane.AsSpan(start + j * width), width);
                 j += imported;
                 int exported = 0;
                 while (scaler.HasPendingOutput)
@@ -114,14 +123,14 @@ namespace WebPSharp.Lossy
             }
         }
 
-        /// <summary>EmitAlphaRGB / WebPDispatchAlpha: copies the alpha plane into the alpha channel.</summary>
-        static void EmitAlpha(byte[] plane, PixelSink sink)
+        /// <summary>EmitAlphaRGB / WebPDispatchAlpha: copies the crop window of the alpha plane into the alpha channel.</summary>
+        static void EmitAlpha(byte[] plane, int width, CropWindow win, PixelSink sink)
         {
             int w = sink.Width, ai = sink.AlphaIndex;
             for (int y = 0; y < sink.Height; y++)
             {
                 Span<byte> row = sink.Row(y);
-                int src = y * w;
+                int src = (win.Top + y) * width + win.Left;
                 for (int x = 0, o = ai; x < w; x++, o += 4) row[o] = plane[src + x];
             }
         }
@@ -153,6 +162,7 @@ namespace WebPSharp.Lossy
 
         // dimension, in macroblock units.
         int _mbW, _mbH;
+        int _cropLeft, _cropTop, _cropRight, _cropBottom; // VP8Io's crop window
         int _tlMbX, _tlMbY; // top-left MB that must be in-loop filtered
         int _brMbX, _brMbY; // last bottom-right MB that must be decoded
 
@@ -1042,7 +1052,7 @@ namespace WebPSharp.Lossy
             }
         }
 
-        // VP8EnterCritical (no cropping: crop window = whole picture)
+        // VP8EnterCritical
         void EnterCritical()
         {
             // Disable filtering per user request (here: large downscales)
@@ -1058,14 +1068,17 @@ namespace WebPSharp.Lossy
             else
             {
                 // For simple filter, we can filter only the cropped region.
-                _tlMbX = (0 - extraPixels) >> 4;
-                _tlMbY = (0 - extraPixels) >> 4;
+                // We include 'extra_pixels' on the other side of the boundary, since
+                // vertical or horizontal filtering of the previous macroblock can
+                // modify some abutting pixels.
+                _tlMbX = (_cropLeft - extraPixels) >> 4;
+                _tlMbY = (_cropTop - extraPixels) >> 4;
                 if (_tlMbX < 0) _tlMbX = 0;
                 if (_tlMbY < 0) _tlMbY = 0;
             }
             // We need some 'extra' pixels on the right/bottom.
-            _brMbY = (_picHeight + 15 + extraPixels) >> 4;
-            _brMbX = (_picWidth + 15 + extraPixels) >> 4;
+            _brMbY = (_cropBottom + 15 + extraPixels) >> 4;
+            _brMbX = (_cropRight + 15 + extraPixels) >> 4;
             if (_brMbX > _mbW) _brMbX = _mbW;
             if (_brMbY > _mbH) _brMbY = _mbH;
             PrecomputeFilterStrengths();
@@ -1146,14 +1159,30 @@ namespace WebPSharp.Lossy
                     ioV = _cacheV;
                 }
                 if (!isLastRow) yEnd -= extraYRows;
-                if (yEnd > _picHeight) yEnd = _picHeight; // make sure we don't overflow on last row.
+                if (yEnd > _cropBottom) yEnd = _cropBottom; // make sure we don't overflow on last row.
 
+                if (yStart < _cropTop)
+                {
+                    int deltaY = _cropTop - yStart; // even: crop_top is snapped
+                    yStart = _cropTop;
+                    if (yStart < yEnd)
+                    {
+                        ioY += _cacheYStride * deltaY;
+                        ioU += _cacheUVStride * (deltaY >> 1);
+                        ioV += _cacheUVStride * (deltaY >> 1);
+                    }
+                }
                 if (yStart < yEnd)
                 {
-                    int mbH = yEnd - yStart;
+                    ioY += _cropLeft;
+                    ioU += _cropLeft >> 1;
+                    ioV += _cropLeft >> 1;
+                    int ioMbY = yStart - _cropTop;    // io->mb_y: relative to the crop window
+                    int mbW = _cropRight - _cropLeft; // io->mb_w
+                    int mbH = yEnd - yStart;          // io->mb_h
                     if (_scalerY != null) _lastY += EmitRescaledRGB(ioY, ioU, ioV, mbH);
-                    else if (_fancy) EmitFancyRGB(ioY, ioU, ioV, yStart, mbH);
-                    else EmitSampledRGB(ioY, ioU, ioV, yStart, mbH);
+                    else if (_fancy) EmitFancyRGB(ioY, ioU, ioV, ioMbY, mbW, mbH);
+                    else EmitSampledRGB(ioY, ioU, ioV, ioMbY, mbW, mbH);
                 }
             }
 
@@ -1168,13 +1197,14 @@ namespace WebPSharp.Lossy
 
         // ---------------------------------------------------------------- io_dec.c
 
-        // InitRGBRescaler: Y, U and V are each rescaled to the output size, then converted pixel by pixel.
+        // InitRGBRescaler: Y, U and V of the crop window are each rescaled to the output size, then converted.
         void InitRGBRescaler()
         {
             int outW = _sink.Width, outH = _sink.Height;
-            int uvInWidth = (_picWidth + 1) >> 1;
-            int uvInHeight = (_picHeight + 1) >> 1;
-            _scalerY = new WebPRescaler(_picWidth, _picHeight, outW, outH, 1);
+            int inW = _cropRight - _cropLeft, inH = _cropBottom - _cropTop; // io->mb_w, io->mb_h
+            int uvInWidth = (inW + 1) >> 1;
+            int uvInHeight = (inH + 1) >> 1;
+            _scalerY = new WebPRescaler(inW, inH, outW, outH, 1);
             _scalerU = new WebPRescaler(uvInWidth, uvInHeight, outW, outH, 1);
             _scalerV = new WebPRescaler(uvInWidth, uvInHeight, outW, outH, 1);
         }
@@ -1225,10 +1255,10 @@ namespace WebPSharp.Lossy
         }
 
         // Point-sampling U/V sampler (EmitSampledRGB + WebPSamplerProcessPlane).
-        void EmitSampledRGB(int y, int u, int v, int mbY, int mbH)
+        void EmitSampledRGB(int y, int u, int v, int mbY, int mbW, int mbH)
         {
             byte[] cache = _cache;
-            int w = _picWidth;
+            int w = mbW;
             for (int j = 0; j < mbH; ++j)
             {
                 VP8Yuv.SampleRow(cache, y, cache, u, v, _sink.Row(mbY + j), w, _layout);
@@ -1242,7 +1272,7 @@ namespace WebPSharp.Lossy
         }
 
         // Fancy upsampling. Leaves one row unfinished behind (saved in tmp_y/u/v) except at the end.
-        void EmitFancyRGB(int curY, int curU, int curV, int mbY, int mbH)
+        void EmitFancyRGB(int curY, int curU, int curV, int mbY, int mbW, int mbH)
         {
             byte[] cache = _cache;
             byte[] tmpY = _tmpY, tmpU = _tmpU, tmpV = _tmpV;
@@ -1250,7 +1280,6 @@ namespace WebPSharp.Lossy
             int yStride = _cacheYStride, uvStride = _cacheUVStride;
             int y = mbY;
             int yEnd = mbY + mbH;
-            int mbW = _picWidth;
             int uvW = (mbW + 1) / 2;
             int dst = y; // output row index
 
@@ -1281,7 +1310,7 @@ namespace WebPSharp.Lossy
             }
             // move to last row
             curY += yStride;
-            if (yEnd < _picHeight)
+            if (_cropTop + yEnd < _cropBottom)
             {
                 // Save the unfinished samples for next call (as we're not done yet).
                 Buffer.BlockCopy(cache, curY, tmpY, 0, mbW);

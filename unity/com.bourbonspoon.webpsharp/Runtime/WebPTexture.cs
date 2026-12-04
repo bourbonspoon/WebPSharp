@@ -75,6 +75,33 @@ namespace WebPSharp.Unity
         }
 
         /// <summary>
+        /// Decodes only part of a WebP into a new RGBA32 texture: the <paramref name="width"/> x <paramref name="height"/>
+        /// window at (<paramref name="x"/>, <paramref name="y"/>) in the image's own coordinates (top-left origin, as
+        /// the file stores its rows - not Unity's bottom-up ones). Only the rows the window needs are decoded. Lossy
+        /// images snap x and y down to even values, as libwebp does. If <paramref name="maxSize"/> is above 0 the
+        /// window is then scaled so its long edge is at most that. Animated WebPs crop their first frame.
+        /// Throws <see cref="WebPException"/> (InvalidParam) if the window isn't inside the image.
+        /// </summary>
+        public static Texture2D LoadCropped(byte[] data, int x, int y, int width, int height, int maxSize = 0,
+                                            bool mipChain = false, bool linear = false, bool markNonReadable = false)
+        {
+            return CreateTexture(DecodeCroppedForTexture(data, x, y, width, height, maxSize), mipChain, linear, markNonReadable);
+        }
+
+        /// <summary>The thread-safe half of <see cref="LoadCropped"/>, as <see cref="DecodeForTexture"/>.</summary>
+        public static WebPImage DecodeCroppedForTexture(byte[] data, int x, int y, int width, int height, int maxSize = 0)
+        {
+            var options = new WebPDecodeOptions { FlipVertically = true, CropLeft = x, CropTop = y, CropWidth = width, CropHeight = height };
+            if (maxSize > 0)
+            {
+                WebPDecoder.FitWithin(WebPDecoder.GetInfo(data), options, maxSize, out int w, out int h);
+                options.ScaledWidth = w;
+                options.ScaledHeight = h;
+            }
+            return WebPDecoder.Decode(data, WebPPixelFormat.Rgba32, options);
+        }
+
+        /// <summary>
         /// Uploads an image from <see cref="DecodeForTexture"/> (or any Rgba32 decode made with FlipVertically) into
         /// a new RGBA32 texture. Main thread only, as all Texture2D calls.
         /// </summary>

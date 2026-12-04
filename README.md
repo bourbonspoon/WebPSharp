@@ -5,7 +5,7 @@ DLL (netstandard2.1) with no native code, so it runs anywhere .NET does: Unity o
 included, where native plugins are a chore), .NET Core 3+, .NET 5+.
 
 - Lossy (VP8), lossless (VP8L), alpha and animation
-- Scaling while decoding (bit-exact with `dwebp -resize`), for thumbnails of big images
+- Scaling and cropping while decoding (bit-exact with `dwebp -resize` / `-crop`), for thumbnails and parts of big images
 - Bit-exact with libwebp 1.6.0: every image in Google's conformance corpus decodes to the same bytes as `dwebp`
 - Encoding, lossy (with alpha) and lossless, with every libwebp option: byte-identical to libwebp's `cwebp`
 - Memory-safe: internal buffers are managed arrays, so a malformed file throws instead of corrupting memory
@@ -22,6 +22,8 @@ WebPImage bgra  = WebPDecoder.Decode(bytes, WebPPixelFormat.Bgra32,
 
 WebPImage thumb = WebPDecoder.Decode(bytes, WebPPixelFormat.Rgba32,
                       new WebPDecodeOptions { ScaledWidth = 256 }); // scaled while decoding, aspect kept
+WebPImage part  = WebPDecoder.Decode(bytes, WebPPixelFormat.Rgba32,
+                      new WebPDecodeOptions { CropLeft = 100, CropTop = 50, CropWidth = 640, CropHeight = 480 }); // only this part is decoded
 
 WebPInfo info = WebPDecoder.GetInfo(bytes);                  // size, alpha, animation - no decode
 WebPDecoder.DecodeInto(bytes, mySpan, WebPPixelFormat.Rgba32); // into your own buffer, no copy

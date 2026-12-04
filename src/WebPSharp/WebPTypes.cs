@@ -103,12 +103,32 @@ namespace WebPSharp
         /// Decode at this width instead of the image's own (libwebp's scaled_width): 0 = not scaled. If only one of
         /// ScaledWidth/ScaledHeight is set, the other follows the aspect ratio. Scaling happens while decoding, so a
         /// big image never exists at full size. Downscaling averages (box filter); upscaling is bilinear.
-        /// See <see cref="WebPDecoder.FitWithin"/> and <see cref="WebPDecoder.GetOutputSize"/>.
+        /// See <see cref="WebPDecoder.FitWithin(WebPInfo, int, out int, out int)"/> and <see cref="WebPDecoder.GetOutputSize"/>.
         /// </summary>
         public int ScaledWidth { get; set; }
 
         /// <summary>Decode at this height (libwebp's scaled_height): 0 = not scaled, or follows ScaledWidth's aspect ratio.</summary>
         public int ScaledHeight { get; set; }
+
+        /// <summary>
+        /// Left edge of the part of the image to decode (libwebp's crop_left). Cropping is on when CropWidth and
+        /// CropHeight are set (0 = no crop); the window must lie inside the image, or the decode throws
+        /// <see cref="WebPException"/> with <see cref="WebPStatus.InvalidParam"/>. Only the rows and macroblocks the
+        /// window needs are decoded. Lossy images snap CropLeft and CropTop down to even values (their chroma is
+        /// half-size), as libwebp does; the output is still CropWidth x CropHeight. Cropping happens before scaling:
+        /// ScaledWidth/ScaledHeight then apply to the cropped part. A still decode of an animation crops its first
+        /// frame as composited on the canvas.
+        /// </summary>
+        public int CropLeft { get; set; }
+
+        /// <summary>Top edge of the part to decode (libwebp's crop_top). Snapped down to even for lossy images.</summary>
+        public int CropTop { get; set; }
+
+        /// <summary>Width of the part to decode (libwebp's crop_width): 0 = no crop.</summary>
+        public int CropWidth { get; set; }
+
+        /// <summary>Height of the part to decode (libwebp's crop_height): 0 = no crop.</summary>
+        public int CropHeight { get; set; }
 
         internal static readonly WebPDecodeOptions Default = new WebPDecodeOptions();
     }

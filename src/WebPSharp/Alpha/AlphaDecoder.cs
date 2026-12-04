@@ -5,7 +5,8 @@
 // Ported from libwebp src/dec/alpha_dec.c, alphai_dec.h.
 //
 // Differences from libwebp, none of which change the output for default options:
-//  - the whole plane is decoded in one call into a width*height buffer (no sliding window, no cropping).
+//  - the plane is decoded in one call into a width*height buffer (no sliding window), from row 0 down to the
+//    crop window's bottom row (io->crop_bottom) as libwebp does: rows below it are left at 0.
 //  - WebPDequantizeLevels (src/utils/quant_levels_dec_utils.c) is not ported: libwebp runs it only
 //    when alpha dithering is requested (WebPDecoderOptions.alpha_dithering_strength > 0, off by default).
 
@@ -50,11 +51,13 @@ namespace WebPSharp.Alpha
         /// <summary>
         /// Decodes an ALPH chunk payload data[offset..offset+size) for a width x height image into a
         /// width*height plane (row-major, stride = width): unfiltered and dequantized, bit-exact with
-        /// libwebp's ALPHDecode output. Throws WebPException on error.
+        /// libwebp's ALPHDecode output. Only rows [0, lastRow) are decoded (lastRow = crop_bottom; 0 = height).
+        /// Throws WebPException on error.
         /// </summary>
-        public static byte[] Decode(byte[] data, int offset, int size, int width, int height)
+        public static byte[] Decode(byte[] data, int offset, int size, int width, int height, int lastRow = 0)
         {
             if (width <= 0 || height <= 0) throw new WebPException(WebPStatus.InvalidParam);
+            if (lastRow <= 0 || lastRow > height) lastRow = height;
             var dec = new ALPHDecoder
             {
                 Width = width,
@@ -86,7 +89,7 @@ namespace WebPSharp.Alpha
                 int deltas = alphaOffset;
                 int dst = 0;
                 byte[] output = dec.Output;
-                for (int y = 0; y < height; ++y)
+                for (int y = 0; y < lastRow; ++y)
                 {
                     Unfilters.Unfilter(dec.Filter, output, prevLine, data, deltas, output, dst, width);
                     prevLine = dst;
@@ -97,7 +100,7 @@ namespace WebPSharp.Alpha
             else
             {
                 VP8LDecoder vp8l = VP8LDecoder.DecodeAlphaHeader(dec, data, alphaOffset, alphaDataSize);
-                if (!vp8l.DecodeAlphaImageStream(height))
+                if (!vp8l.DecodeAlphaImageStream(lastRow))
                 {
                     // SUSPENDED means truncated, but the ALPH chunk is whole by now.
                     WebPStatus s = vp8l.Status == WebPStatus.Suspended || vp8l.Status == WebPStatus.Ok ? WebPStatus.BitstreamError : vp8l.Status;

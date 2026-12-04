@@ -110,6 +110,8 @@ namespace WebPSharp.Lossless
 
         PixelSink? _sink;
         bool _scaled;
+        Internal.CropRequest _cropRequest;
+        Internal.CropWindow _crop;
         Internal.ArgbRescaler? _rescaler;
         Alpha.AlphaDecoder.ALPHDecoder? _alph;
 
@@ -130,13 +132,15 @@ namespace WebPSharp.Lossless
         /// <summary>
         /// Decodes the VP8L bitstream data[offset..offset+size) into sink. Throws WebPException on error.
         /// If <paramref name="scaled"/>, the sink's size is the output size and rows are rescaled into it
-        /// (libwebp's io->use_scaling path); otherwise it must be the image's size.
+        /// (libwebp's io->use_scaling path); otherwise it must be the crop window's size. <paramref name="crop"/>
+        /// is applied first (io->use_cropping), and decoding stops at the window's bottom row, as libwebp does.
         /// </summary>
-        public static void DecodeImage(byte[] data, int offset, int size, PixelSink sink, bool scaled = false)
+        public static void DecodeImage(byte[] data, int offset, int size, PixelSink sink, bool scaled = false, Internal.CropRequest crop = default)
         {
             var dec = new VP8LDecoder();
             dec._sink = sink;
             dec._scaled = scaled;
+            dec._cropRequest = crop;
             if (!dec.DecodeHeader(data, offset, size) || !dec.DecodeImageInternal())
             {
                 WebPStatus s = dec.Status == WebPStatus.Ok ? WebPStatus.BitstreamError : dec.Status;
@@ -162,7 +166,8 @@ namespace WebPSharp.Lossless
         {
             _br.Init(data, offset, size);
             if (!ReadImageInfo(out int width, out int height, out _)) return SetError(WebPStatus.BitstreamError);
-            if (_sink != null && !_scaled && (width != _sink.Width || height != _sink.Height)) return SetError(WebPStatus.BitstreamError);
+            _crop = _cropRequest.Resolve(width, height, snapEven: false); // WebPIoInitFromOptions (RGB source: no snapping)
+            if (_sink != null && !_scaled && (_crop.Width != _sink.Width || _crop.Height != _sink.Height)) return SetError(WebPStatus.BitstreamError);
             _ioWidth = width;
             _ioHeight = height;
             return DecodeImageStream(width, height, true, out _);
@@ -172,8 +177,8 @@ namespace WebPSharp.Lossless
         bool DecodeImageInternal()
         {
             if (!AllocateInternalBuffers32b(_ioWidth)) return false;
-            if (_scaled) _rescaler = new Internal.ArgbRescaler(_ioWidth, _ioHeight, _sink!); // AllocateAndInitRescaler
-            return DecodeImageData(_pixels, Width, Height, _ioHeight, ProcessMode.Rgba);
+            if (_scaled) _rescaler = new Internal.ArgbRescaler(_crop.Width, _crop.Height, _sink!); // AllocateAndInitRescaler
+            return DecodeImageData(_pixels, Width, Height, _crop.Bottom, ProcessMode.Rgba);
         }
 
         // ------------------------------------------------------------------ Huffman codes
@@ -752,21 +757,35 @@ namespace WebPSharp.Lossless
             if (numRows > 0)
             {
                 ApplyInverseTransforms(_lastRow, numRows, _pixels, _lastRow * Width);
-                if (_rescaler != null)
+                // SetCropWindow: the part of these rows inside the crop window.
+                int yStart = _lastRow, yEnd = row;
+                int inData = _argbCache;
+                int stride = _ioWidth;
+                if (yEnd > _crop.Bottom) yEnd = _crop.Bottom; // make sure we don't overflow on last row.
+                if (yStart < _crop.Top)
                 {
-                    // EmitRescaledRowsRGBA: the rescaler writes the output rows itself.
-                    _rescaler.AddRows(_pixels, _argbCache, numRows);
+                    inData += (_crop.Top - yStart) * stride;
+                    yStart = _crop.Top;
                 }
-                else
+                if (yStart < yEnd) // non-empty crop window
                 {
-                    PixelSink sink = _sink!;
-                    int width = _ioWidth;
-                    for (int k = 0; k < numRows; ++k)
+                    inData += _crop.Left;
+                    int mbW = _crop.Width, mbH = yEnd - yStart;
+                    if (_rescaler != null)
                     {
-                        sink.WriteArgbRow(_lastOutRow + k, _pixels, _argbCache + k * width, width);
+                        // EmitRescaledRowsRGBA: the rescaler writes the output rows itself.
+                        _rescaler.AddRows(_pixels, inData, mbH, stride);
                     }
+                    else
+                    {
+                        PixelSink sink = _sink!;
+                        for (int k = 0; k < mbH; ++k)
+                        {
+                            sink.WriteArgbRow(_lastOutRow + k, _pixels, inData + k * stride, mbW);
+                        }
+                    }
+                    _lastOutRow += mbH;
                 }
-                _lastOutRow += numRows;
             }
             _lastRow = row;
         }
@@ -1115,8 +1134,9 @@ namespace WebPSharp.Lossless
 
         void ExtractPalettedAlphaRows(int lastRow)
         {
-            // For horizontal, vertical and gradient filtering, the part above is needed for the predictors;
-            // with no cropping, the first row is always the last one processed.
+            // For horizontal, vertical and gradient filtering, the part above is needed for the predictors.
+            // libwebp skips the rows above crop_top when there's no filter; they're never output, so here every
+            // row is processed (the same pixels in the window, a little more work).
             Alpha.AlphaDecoder.ALPHDecoder alph = _alph!;
             int firstRow = _lastRow;
             if (lastRow > firstRow)

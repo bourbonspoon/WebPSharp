@@ -180,4 +180,7 @@ done < "$E/cases.txt"
 # 6. Scaled decoding references.
 "$ROOT/tools/make-scaled-testdata.sh"
 
+# 7. Cropped decoding references.
+"$ROOT/tools/make-crop-testdata.sh"
+
 echo "testdata ready: $(ls "$OUT"/conformance/*.webp "$G"/*.webp | wc -l) files"

@@ -34,6 +34,23 @@ namespace WebPSharp.Tests
             catch (WebPException) { }
             try
             {
+                // Cropped: a window in the middle (odd corner), and the same window scaled.
+                if (WebPDecoder.TryGetInfo(data, out var info) && info.Width > 2 && info.Height > 2)
+                {
+                    var crop = new WebPDecodeOptions
+                    {
+                        CropLeft = info.Width / 3 | 1, CropTop = info.Height / 3 | 1,
+                        CropWidth = info.Width / 2, CropHeight = info.Height / 2,
+                    };
+                    WebPDecoder.Decode(data, WebPPixelFormat.Rgba32, crop);
+                    crop.ScaledWidth = 5;
+                    crop.PremultiplyAlpha = true;
+                    WebPDecoder.Decode(data, WebPPixelFormat.Argb32, crop);
+                }
+            }
+            catch (WebPException) { }
+            try
+            {
                 if (WebPDecoder.TryGetInfo(data, out var info) && info.HasAnimation)
                 {
                     var anim = new WebPAnimationDecoder(data);

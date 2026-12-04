@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Cropped decoding: `WebPDecodeOptions.CropLeft/CropTop/CropWidth/CropHeight`, bit-exact with libwebp's `dwebp -crop`
+  (alone or with scaling, which then applies to the cropped part). Only the rows the window needs are decoded; lossy
+  images snap the corner to even, as libwebp. An animation's still decode crops its composited first frame.
+  `GetOutputSize` accounts for the crop; `FitWithin(info, options, maxSize)` fits the cropped part.
+  Unity: `WebPTexture.LoadCropped` / `DecodeCroppedForTexture`.
+
 - `WebPEncoder.EncodeLossless(..., exact: true)`; docs say plainly that lossless without `Exact` doesn't keep the
   colour under fully transparent pixels (libwebp's default).
 

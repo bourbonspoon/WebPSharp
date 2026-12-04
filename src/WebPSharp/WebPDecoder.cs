@@ -1,6 +1,8 @@
 // WebPSharp - a pure C# port of libwebp.
 // Copyright (c) 2026 Tim Gunn and the WebPSharp contributors.
 // Portions Copyright (c) 2010 Google Inc. BSD-3-Clause: see LICENSE.
+//
+// Ported from libwebp src/dec/webp_dec.c and src/dec/buffer_dec.c (decode entry points, output size with crop and scale).
 
 using System;
 using WebPSharp.Internal;
@@ -82,8 +84,7 @@ namespace WebPSharp
         /// <summary>
         /// Decodes into <paramref name="output"/> - for example a Unity texture's raw data, to skip a copy.
         /// <paramref name="stride"/> is bytes per row; 0 means tightly packed. Returns the image's info (its own size:
-        /// with <see cref="WebPDecodeOptions.ScaledWidth"/>/<see cref="WebPDecodeOptions.ScaledHeight"/> the output is
-        /// <see cref="GetOutputSize"/>).
+        /// when cropping or scaling, the output is <see cref="GetOutputSize"/>).
         /// </summary>
         public static WebPInfo DecodeInto(byte[] data, Span<byte> output, WebPPixelFormat format = WebPPixelFormat.Rgba32, int stride = 0, WebPDecodeOptions? options = null) =>
             DecodeInto(data, 0, data?.Length ?? 0, output, format, stride, options);
@@ -118,8 +119,9 @@ namespace WebPSharp
             data[8] == (byte)'W' && data[9] == (byte)'E' && data[10] == (byte)'B' && data[11] == (byte)'P';
 
         /// <summary>
-        /// The size a decode with <paramref name="options"/> produces: the image's size, or the scaled size
-        /// (a 0 ScaledWidth or ScaledHeight keeps the aspect ratio, rounding up, as libwebp).
+        /// The size a decode with <paramref name="options"/> produces: the image's size, or the crop's, then scaled if
+        /// asked (a 0 ScaledWidth or ScaledHeight keeps the aspect ratio, rounding up, as libwebp). Throws
+        /// <see cref="WebPException"/> (InvalidParam) for a crop outside the image or invalid scaled dimensions.
         /// </summary>
         public static void GetOutputSize(WebPInfo info, WebPDecodeOptions? options, out int width, out int height) =>
             OutputSize(info.Width, info.Height, options, out width, out height);
@@ -128,20 +130,39 @@ namespace WebPSharp
         /// ScaledWidth/ScaledHeight that fit the image inside maxSize x maxSize, keeping the aspect ratio and never
         /// enlarging: both 0 (no scaling) if it already fits. For <see cref="WebPDecodeOptions"/>.
         /// </summary>
-        public static void FitWithin(WebPInfo info, int maxSize, out int scaledWidth, out int scaledHeight)
+        public static void FitWithin(WebPInfo info, int maxSize, out int scaledWidth, out int scaledHeight) =>
+            FitWithin(info.Width, info.Height, maxSize, out scaledWidth, out scaledHeight);
+
+        /// <summary>
+        /// As <see cref="FitWithin(WebPInfo, int, out int, out int)"/>, for a decode with <paramref name="options"/>'
+        /// crop: the cropped part is what has to fit (scaling applies after cropping).
+        /// </summary>
+        public static void FitWithin(WebPInfo info, WebPDecodeOptions? options, int maxSize, out int scaledWidth, out int scaledHeight)
+        {
+            int w = info.Width, h = info.Height;
+            CropRequest crop = CropRequest.From(options);
+            if (crop.Use && crop.CheckBuffer(w, h))
+            {
+                w = crop.W;
+                h = crop.H;
+            }
+            FitWithin(w, h, maxSize, out scaledWidth, out scaledHeight);
+        }
+
+        static void FitWithin(int width, int height, int maxSize, out int scaledWidth, out int scaledHeight)
         {
             if (maxSize <= 0) throw new ArgumentOutOfRangeException(nameof(maxSize));
             scaledWidth = scaledHeight = 0;
-            if (info.Width <= maxSize && info.Height <= maxSize) return;
-            if (info.Width >= info.Height)
+            if (width <= maxSize && height <= maxSize) return;
+            if (width >= height)
             {
                 scaledWidth = maxSize;
-                scaledHeight = (int)Math.Max(1, ((long)info.Height * maxSize + info.Width / 2) / info.Width);
+                scaledHeight = (int)Math.Max(1, ((long)height * maxSize + width / 2) / width);
             }
             else
             {
                 scaledHeight = maxSize;
-                scaledWidth = (int)Math.Max(1, ((long)info.Width * maxSize + info.Height / 2) / info.Height);
+                scaledWidth = (int)Math.Max(1, ((long)width * maxSize + height / 2) / height);
             }
         }
 
@@ -150,8 +171,15 @@ namespace WebPSharp
         static bool IsScaling(WebPDecodeOptions? options) =>
             options != null && (options.ScaledWidth != 0 || options.ScaledHeight != 0);
 
+        // WebPAllocateDecBuffer's size: crop (corner snapped to even, as the buffer check does), then scale.
         static void OutputSize(int width, int height, WebPDecodeOptions? options, out int outWidth, out int outHeight)
         {
+            CropRequest crop = CropRequest.From(options);
+            if (crop.Use && crop.CheckBuffer(width, height))
+            {
+                width = crop.W;
+                height = crop.H;
+            }
             outWidth = width;
             outHeight = height;
             if (!IsScaling(options)) return;
@@ -185,45 +213,54 @@ namespace WebPSharp
             bool scaled = IsScaling(options);
             if (stride == 0) stride = outWidth * BytesPerPixel(format);
             var sink = new PixelSink(output, outputLength, stride, outWidth, outHeight, format, options.FlipVertically);
+            CropRequest crop = CropRequest.From(options);
             if (h.HasAnimation)
             {
-                if (scaled) DecodeFirstAnimationFrameScaled(data, offset, count, h, sink, options);
-                else DecodeFirstAnimationFrame(data, offset, count, sink, options);
+                // The canvas is RGBA, so the crop's corner isn't snapped (as for lossless).
+                CropWindow win = crop.Resolve(h.Width, h.Height, snapEven: false);
+                if (scaled) DecodeFirstAnimationFrameScaled(data, offset, count, h, win, sink, options);
+                else DecodeFirstAnimationFrame(data, offset, count, h, win, sink, options);
                 return;
             }
-            DecodeFrame(data, h.Offset, h.CompressedSize, h.IsLossless, h.AlphaOffset, h.AlphaSize, sink, options, scaled);
+            DecodeFrame(data, h.Offset, h.CompressedSize, h.IsLossless, h.AlphaOffset, h.AlphaSize, sink, options, scaled, crop);
         }
 
         /// <summary>
-        /// A scaled still decode of an animation: the first frame's canvas, rescaled as libwebp's lossless decoder
-        /// rescales (premultiply, rescale, unpremultiply), then premultiplied if asked.
+        /// A scaled still decode of an animation: the crop window of the first frame's canvas, rescaled as libwebp's
+        /// lossless decoder rescales (premultiply, rescale, unpremultiply), then premultiplied if asked.
         /// </summary>
-        static void DecodeFirstAnimationFrameScaled(byte[] data, int offset, int count, in WebPHeaders h, PixelSink sink, WebPDecodeOptions options)
+        static void DecodeFirstAnimationFrameScaled(byte[] data, int offset, int count, in WebPHeaders h, CropWindow win, PixelSink sink, WebPDecodeOptions options)
         {
             var anim = new WebPAnimationDecoder(data, offset, count, WebPPixelFormat.Rgba32, false);
             if (anim.CanvasWidth != h.Width || anim.CanvasHeight != h.Height) throw new WebPException(WebPStatus.BitstreamError);
             anim.DecodeNextFrame();
             ReadOnlySpan<byte> canvas = anim.Canvas;
-            int w = anim.CanvasWidth, ht = anim.CanvasHeight;
+            int w = win.Width, ht = win.Height, canvasStride = anim.CanvasWidth * 4;
             uint[] argb = new uint[(long)w * ht];
-            for (int i = 0, o = 0; i < argb.Length; i++, o += 4)
-                argb[i] = (uint)canvas[o + 3] << 24 | (uint)canvas[o] << 16 | (uint)canvas[o + 1] << 8 | canvas[o + 2];
+            for (int y = 0, i = 0; y < ht; y++)
+            {
+                int o = (win.Top + y) * canvasStride + win.Left * 4;
+                for (int x = 0; x < w; x++, i++, o += 4)
+                    argb[i] = (uint)canvas[o + 3] << 24 | (uint)canvas[o] << 16 | (uint)canvas[o + 1] << 8 | canvas[o + 2];
+            }
             new ArgbRescaler(w, ht, sink).AddRows(argb, 0, ht);
             if (options.PremultiplyAlpha) sink.PremultiplyAll();
         }
 
-        /// <summary>A still decode of an animation gives its first frame, composited on the canvas.</summary>
-        static void DecodeFirstAnimationFrame(byte[] data, int offset, int count, PixelSink sink, WebPDecodeOptions options)
+        /// <summary>A still decode of an animation gives its first frame, composited on the canvas (then cropped).</summary>
+        static void DecodeFirstAnimationFrame(byte[] data, int offset, int count, in WebPHeaders h, CropWindow win, PixelSink sink, WebPDecodeOptions options)
         {
             bool bgra = sink.Format == WebPPixelFormat.Bgra32;
             var anim = new WebPAnimationDecoder(data, offset, count, bgra ? WebPPixelFormat.Bgra32 : WebPPixelFormat.Rgba32, options.PremultiplyAlpha);
-            if (anim.CanvasWidth != sink.Width || anim.CanvasHeight != sink.Height) throw new WebPException(WebPStatus.BitstreamError);
+            if (anim.CanvasWidth != h.Width || anim.CanvasHeight != h.Height ||
+                win.Width != sink.Width || win.Height != sink.Height) throw new WebPException(WebPStatus.BitstreamError);
             anim.DecodeNextFrame();
             ReadOnlySpan<byte> canvas = anim.Canvas;
+            int canvasStride = anim.CanvasWidth * 4;
             int srcStride = sink.Width * 4;
             for (int y = 0; y < sink.Height; y++)
             {
-                ReadOnlySpan<byte> src = canvas.Slice(y * srcStride, srcStride);
+                ReadOnlySpan<byte> src = canvas.Slice((win.Top + y) * canvasStride + win.Left * 4, srcStride);
                 Span<byte> dst = sink.Row(y);
                 switch (sink.Format)
                 {
@@ -245,15 +282,15 @@ namespace WebPSharp
         }
 
         /// <summary>Decodes one VP8/VP8L bitstream (plus optional ALPH) into a sink. Shared with the animation decoder.</summary>
-        internal static void DecodeFrame(byte[] data, int offset, int size, bool isLossless, int alphaOffset, int alphaSize, PixelSink sink, WebPDecodeOptions options, bool scaled = false)
+        internal static void DecodeFrame(byte[] data, int offset, int size, bool isLossless, int alphaOffset, int alphaSize, PixelSink sink, WebPDecodeOptions options, bool scaled = false, CropRequest crop = default)
         {
             if (isLossless)
             {
-                Lossless.VP8LDecoder.DecodeImage(data, offset, size, sink, scaled);
+                Lossless.VP8LDecoder.DecodeImage(data, offset, size, sink, scaled, crop);
             }
             else
             {
-                Lossy.VP8Decoder.DecodeImage(data, offset, size, data, alphaOffset, alphaSize, sink, options.FancyUpsampling, scaled);
+                Lossy.VP8Decoder.DecodeImage(data, offset, size, data, alphaOffset, alphaSize, sink, options.FancyUpsampling, scaled, crop);
             }
             if (options.PremultiplyAlpha) sink.PremultiplyAll();
         }

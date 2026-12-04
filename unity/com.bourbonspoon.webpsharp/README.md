@@ -22,6 +22,7 @@ using WebPSharp.Unity;
 
 Texture2D tex = WebPTexture.Load(bytes);          // new texture
 Texture2D thumb = WebPTexture.Load(bytes, 256);    // long edge at most 256, scaled while decoding
+Texture2D part = WebPTexture.LoadCropped(bytes, 100, 50, 640, 480); // x, y (top-left origin), width, height
 bool ok = existingTexture.LoadWebP(bytes);         // like ImageConversion.LoadImage
 bool animated = WebPTexture.IsAnimated(bytes);     // one header read
 
