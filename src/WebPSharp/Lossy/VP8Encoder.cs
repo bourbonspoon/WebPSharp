@@ -132,6 +132,7 @@ namespace WebPSharp.Lossy
         public int max_i4_header_bits;   // partition #0 safeness factor
         public long mb_header_limit;     // rough limit for header bits per MB
         public bool do_search;           // search for target size or PSNR
+        public int percent;              // for progress
         public bool use_tokens;          // if true, use token buffer
 
         // Memory
@@ -273,7 +274,7 @@ namespace WebPSharp.Lossy
             return true;
         }
 
-        bool VP8EncFinishAlpha() => true;
+        bool VP8EncFinishAlpha() => pic.ReportProgress(percent + 20, ref percent);
 
         // ---------------------------------------------------------------- WebPEncode, lossy branch
 
@@ -321,6 +322,7 @@ namespace WebPSharp.Lossy
             }
             ok = ok && enc.VP8EncFinishAlpha();
             ok = ok && enc.VP8EncWrite(writer);
+            ok = ok && pic.ReportProgress(100, ref enc.percent);  // StoreStats: done!
             if (!ok) enc.VP8EncFreeBitWriters();
             enc.tokens.Clear();
             return ok;

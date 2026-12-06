@@ -108,7 +108,7 @@ namespace WebPSharp.Tests
             Assert.Equal(WebPAnimationBlend.NoBlend, a0.Blend);
             AssertBytes(Bytes("src/a0.webp"), a0.Bitstream);
             AssertBytes(Bytes("src/a1.webp"), back.GetFrame(0).Bitstream); // 0 = the last
-            Assert.Throws<WebPMuxException>(() => back.GetFrame(5));
+            Assert.Equal("nth", Assert.Throws<ArgumentOutOfRangeException>(() => back.GetFrame(5)).ParamName);
 
             // The animation decoder agrees with webpmux's file.
             Assert.Equal(4, new WebPAnimationDecoder(file).FrameCount);
@@ -165,7 +165,7 @@ namespace WebPSharp.Tests
             Assert.Equal(1, mux.NumChunks(WebPChunkId.Image));
             Assert.Equal(0, mux.NumChunks(WebPChunkId.Anmf));
             Assert.Equal(1, mux.NumChunks(WebPChunkId.Vp8x));
-            Assert.Equal(WebPMuxError.InvalidArgument, Assert.Throws<WebPMuxException>(() => mux.GetChunk("ALPH")).Error);
+            Assert.Equal("fourcc", Assert.Throws<ArgumentException>(() => mux.GetChunk("ALPH")).ParamName);
 
             WebPMuxFrame image = mux.GetFrame(1);
             Assert.Equal(WebPChunkId.Image, image.Id);
@@ -193,7 +193,7 @@ namespace WebPSharp.Tests
                          WebPDecoder.Decode(file, WebPPixelFormat.Rgba32).Pixels);
 
             // A still image can't take animation frames.
-            Assert.Equal(WebPMuxError.InvalidArgument, Assert.Throws<WebPMuxException>(() => mux.PushFrame(Frame("f0.webp", 1))).Error);
+            Assert.Throws<InvalidOperationException>(() => mux.PushFrame(Frame("f0.webp", 1)));
             Assert.True(mux.DeleteFrame(1));
             Assert.False(mux.DeleteFrame(1));
             Assert.Equal(WebPMuxError.InvalidArgument, Assert.Throws<WebPMuxException>(() => mux.Assemble()).Error);
@@ -212,9 +212,10 @@ namespace WebPSharp.Tests
             Assert.Equal((300, 250), back.GetCanvasSize());
             mux.SetCanvasSize(100, 100); // smaller than the frames
             Assert.Equal(WebPMuxError.InvalidArgument, Assert.Throws<WebPMuxException>(() => mux.Assemble()).Error);
-            Assert.Throws<WebPMuxException>(() => mux.SetCanvasSize(0, 5));
-            Assert.Throws<WebPMuxException>(() => mux.SetCanvasSize(-1, 5));
-            Assert.Throws<WebPMuxException>(() => mux.SetCanvasSize((1 << 24) + 1, 1));
+            Assert.Throws<ArgumentOutOfRangeException>(() => mux.SetCanvasSize(0, 5));
+            Assert.Throws<ArgumentOutOfRangeException>(() => mux.SetCanvasSize(-1, 5));
+            Assert.Throws<ArgumentOutOfRangeException>(() => mux.SetCanvasSize((1 << 24) + 1, 1));
+            Assert.Throws<ArgumentOutOfRangeException>(() => mux.SetCanvasSize(1 << 24, 1 << 24));
         }
 
         [Fact]
@@ -222,21 +223,24 @@ namespace WebPSharp.Tests
         {
             var mux = new WebPMux();
             Assert.Equal(WebPMuxError.InvalidArgument, Assert.Throws<WebPMuxException>(() => mux.Assemble()).Error);
-            Assert.Throws<WebPMuxException>(() => mux.SetAnimationParams(new WebPMuxAnimParams(0, 65536)));
-            Assert.Throws<WebPMuxException>(() => mux.SetAnimationParams(new WebPMuxAnimParams(0, -1)));
-            Assert.Throws<WebPMuxException>(() => mux.SetImage(new byte[] { 1, 2, 3 }));
-            Assert.Throws<WebPMuxException>(() => mux.PushFrame(new WebPMuxFrame { Bitstream = new byte[10] }));
-            Assert.Throws<WebPMuxException>(() => mux.PushFrame(new WebPMuxFrame { Bitstream = new byte[10], Id = WebPChunkId.Image }));
+            Assert.Throws<ArgumentOutOfRangeException>(() => mux.SetAnimationParams(new WebPMuxAnimParams(0, 65536)));
+            Assert.Throws<ArgumentOutOfRangeException>(() => mux.SetAnimationParams(new WebPMuxAnimParams(0, -1)));
+            // Bad data is a WebPMuxException; a bad argument an ArgumentException.
+            Assert.Equal(WebPMuxError.BadData, Assert.Throws<WebPMuxException>(() => mux.SetImage(new byte[] { 1, 2, 3 })).Error);
+            Assert.Equal(WebPMuxError.BadData, Assert.Throws<WebPMuxException>(() => mux.PushFrame(new WebPMuxFrame { Bitstream = new byte[10] })).Error);
+            Assert.Throws<ArgumentException>(() => mux.PushFrame(new WebPMuxFrame { Bitstream = new byte[10], Id = WebPChunkId.Image }));
+            Assert.Throws<ArgumentNullException>(() => mux.PushFrame(new WebPMuxFrame { Bitstream = null! }));
             Assert.Throws<ArgumentException>(() => mux.SetChunk("TOOLONG", new byte[1]));
-            Assert.Throws<WebPMuxException>(() => mux.SetChunk("VP8 ", new byte[1]));
-            Assert.Throws<WebPMuxException>(() => mux.DeleteChunk("ANMF"));
-            Assert.Throws<WebPMuxException>(() => WebPMux.Create(new byte[] { (byte)'R', (byte)'I', (byte)'F', (byte)'F' }));
+            Assert.Equal("fourcc", Assert.Throws<ArgumentException>(() => mux.SetChunk("VP8 ", new byte[1])).ParamName);
+            Assert.Equal("fourcc", Assert.Throws<ArgumentException>(() => mux.DeleteChunk("ANMF")).ParamName);
+            Assert.Equal(WebPMuxError.BadData,
+                Assert.Throws<WebPMuxException>(() => WebPMux.Create(new byte[] { (byte)'R', (byte)'I', (byte)'F', (byte)'F' })).Error);
             Assert.False(WebPMux.TryCreate(new byte[30], out _));
             if (!HaveMux) return;
             var frame = Frame("f0.webp", 1 << 24);
-            Assert.Throws<WebPMuxException>(() => mux.PushFrame(frame));
+            Assert.Throws<ArgumentException>(() => mux.PushFrame(frame));
             frame = Frame("f0.webp", 1, -2);
-            Assert.Throws<WebPMuxException>(() => mux.PushFrame(frame));
+            Assert.Throws<ArgumentException>(() => mux.PushFrame(frame));
         }
 
         public static IEnumerable<object[]> FuzzFiles()

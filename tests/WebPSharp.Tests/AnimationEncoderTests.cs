@@ -395,10 +395,10 @@ namespace WebPSharp.Tests
         public void InvalidFrameOptionsAreRejected()
         {
             var enc = new WebPAnimationEncoder(8, 8);
-            var e = Assert.Throws<WebPEncodeException>(() => enc.AddFrame(new byte[256], WebPPixelFormat.Rgba32, 0, new WebPEncoderOptions { Quality = 101 }));
-            Assert.Equal(WebPEncodeError.InvalidConfiguration, e.Error);
-            e = Assert.Throws<WebPEncodeException>(() => enc.AddFrame(new byte[256], WebPPixelFormat.Rgba32, 0, new WebPEncoderOptions { Method = 7 }));
-            Assert.Equal(WebPEncodeError.InvalidConfiguration, e.Error);
+            var e = Assert.Throws<ArgumentException>(() => enc.AddFrame(new byte[256], WebPPixelFormat.Rgba32, 0, new WebPEncoderOptions { Quality = 101 }));
+            Assert.Equal("options", e.ParamName);
+            e = Assert.Throws<ArgumentException>(() => enc.AddFrame(new byte[256], WebPPixelFormat.Rgba32, 0, new WebPEncoderOptions { Method = 7 }));
+            Assert.Equal("options", e.ParamName);
         }
 
         [Fact]
@@ -406,11 +406,11 @@ namespace WebPSharp.Tests
         {
             var enc = new WebPAnimationEncoder(8, 8);
             enc.AddFrame(Pixels(8, 8, 1), WebPPixelFormat.Rgba32, 1000);
-            var e = Assert.Throws<WebPEncodeException>(() => enc.AddFrame(Pixels(8, 8, 2), WebPPixelFormat.Rgba32, 999));
-            Assert.Equal(WebPEncodeError.InvalidConfiguration, e.Error);
+            var e = Assert.Throws<ArgumentOutOfRangeException>(() => enc.AddFrame(Pixels(8, 8, 2), WebPPixelFormat.Rgba32, 999));
+            Assert.Equal("timestampMs", e.ParamName);
             // More than 2^24 - 1 ms after the previous frame.
-            Assert.Throws<WebPEncodeException>(() => enc.AddFrame(Pixels(8, 8, 2), WebPPixelFormat.Rgba32, 1000 + (1 << 24)));
-            Assert.Throws<WebPEncodeException>(() => enc.Assemble(999));
+            Assert.Throws<ArgumentOutOfRangeException>(() => enc.AddFrame(Pixels(8, 8, 2), WebPPixelFormat.Rgba32, 1000 + (1 << 24)));
+            Assert.Equal("endTimestampMs", Assert.Throws<ArgumentOutOfRangeException>(() => enc.Assemble(999)).ParamName);
             // Equal timestamps are fine (a 0 ms frame), as is a gap just under 2^24.
             enc.AddFrame(Pixels(8, 8, 2), WebPPixelFormat.Rgba32, 1000);
             enc.AddFrame(Pixels(8, 8, 3), WebPPixelFormat.Rgba32, 1000 + (1 << 24) - 1);
@@ -446,10 +446,11 @@ namespace WebPSharp.Tests
             var enc = new WebPAnimationEncoder(8, 8);
             enc.AddFrame(Pixels(8, 8, 1), WebPPixelFormat.Rgba32, 0);
             byte[] webp = enc.Assemble(100);
-            Assert.Throws<WebPEncodeException>(() => enc.AddFrame(Pixels(8, 8, 2), WebPPixelFormat.Rgba32, 200));
-            Assert.Throws<WebPEncodeException>(() => enc.Assemble(200));
-            // Assemble() (no end timestamp) returns the same file again.
+            Assert.Throws<InvalidOperationException>(() => enc.AddFrame(Pixels(8, 8, 2), WebPPixelFormat.Rgba32, 200));
+            Assert.Throws<InvalidOperationException>(() => enc.Assemble(200));
+            // Assemble() (no end timestamp), or with the same one, returns the same file again.
             Assert.Equal(webp, enc.Assemble());
+            Assert.Equal(webp, enc.Assemble(100));
         }
 
         [Fact]

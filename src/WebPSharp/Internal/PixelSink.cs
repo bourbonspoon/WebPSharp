@@ -43,7 +43,7 @@ namespace WebPSharp.Internal
         /// <summary>Row y (0 = top of the image) as a span of Width * BytesPerPixel bytes.</summary>
         public Span<byte> Row(int y)
         {
-            if ((uint)y >= (uint)Height) throw new WebPException(WebPStatus.BitstreamError, "Row out of range.");
+            if ((uint)y >= (uint)Height) throw new WebPDecodeException(WebPStatus.BitstreamError, "Row out of range.");
             return new Span<byte>(_row0 + y * _stride, RowBytes);
         }
 
@@ -54,7 +54,7 @@ namespace WebPSharp.Internal
         public void WriteArgbRow(int y, uint[] src, int srcOffset, int count)
         {
             Span<byte> row = Row(y);
-            if ((uint)count > (uint)Width) throw new WebPException(WebPStatus.BitstreamError, "Row too long.");
+            if ((uint)count > (uint)Width) throw new WebPDecodeException(WebPStatus.BitstreamError, "Row too long.");
             ReadOnlySpan<uint> s = new ReadOnlySpan<uint>(src, srcOffset, count);
             switch (Format)
             {

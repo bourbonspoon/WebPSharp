@@ -5,6 +5,7 @@
 // Ported from libwebp src/enc/alpha_enc.c (EncodeAlpha, ApplyFiltersAndEncode, EncodeAlphaInternal, EncodeLossless).
 
 using System;
+using System.Threading;
 using WebPSharp.Encoder;
 using WebPSharp.Lossless;
 
@@ -19,8 +20,11 @@ namespace WebPSharp.Alpha
         const uint FilterTryAll = (1u << AlphaFiltersEnc.FilterLast) - 1;
 
         /// <summary>EncodeLossless: the alpha plane goes in the green channel of a VP8L stream (no header).</summary>
-        static VP8LBitWriter? EncodeLossless(byte[] data, int width, int height, int effortLevel, bool useQuality100)
+        static VP8LBitWriter? EncodeLossless(byte[] data, int width, int height, int effortLevel, bool useQuality100,
+                                             CancellationToken cancellationToken)
         {
+            // libwebp's alpha picture has no progress hook. This one gets the cancellation token only (no progress
+            // reports), so that a cancel stops the alpha plane's encode too.
             var picture = new WebPPicture
             {
                 Width = width,
@@ -28,6 +32,7 @@ namespace WebPSharp.Alpha
                 UseArgb = true,
                 Argb = new uint[width * height],
                 ArgbStride = width,
+                CancellationToken = cancellationToken,
             };
             // WebPDispatchAlphaToGreen: leave A/R/B channels zero'd.
             for (int i = 0; i < width * height; ++i) picture.Argb[i] = (uint)data[i] << 8;
@@ -53,7 +58,7 @@ namespace WebPSharp.Alpha
         }
 
         static FilterTrial? EncodeAlphaInternal(byte[] data, int width, int height, int method, int filter, bool reduceLevels,
-                                                int effortLevel, byte[]? tmpAlpha)
+                                                int effortLevel, byte[]? tmpAlpha, CancellationToken cancellationToken)
         {
             int dataSize = width * height;
             byte[] alphaSrc;
@@ -70,7 +75,7 @@ namespace WebPSharp.Alpha
             outputSize = dataSize;
             if (method != AlphaNoCompression)
             {
-                tmpBw = EncodeLossless(alphaSrc, width, height, effortLevel, !reduceLevels);
+                tmpBw = EncodeLossless(alphaSrc, width, height, effortLevel, !reduceLevels, cancellationToken);
                 if (tmpBw == null) return null;
                 tmpBw.Finish();
                 if (tmpBw.Error) return null;
@@ -138,7 +143,8 @@ namespace WebPSharp.Alpha
             return bitMap;
         }
 
-        static byte[]? ApplyFiltersAndEncode(byte[] alpha, int width, int height, int dataSize, int method, int filter, bool reduceLevels, int effortLevel)
+        static byte[]? ApplyFiltersAndEncode(byte[] alpha, int width, int height, int dataSize, int method, int filter, bool reduceLevels,
+                                             int effortLevel, CancellationToken cancellationToken)
         {
             uint tryMap = GetFilterMap(alpha, width, height, filter, effortLevel);
             FilterTrial best = new FilterTrial();
@@ -149,7 +155,8 @@ namespace WebPSharp.Alpha
                 {
                     if ((tryMap & 1) != 0)
                     {
-                        FilterTrial? trial = EncodeAlphaInternal(alpha, width, height, method, filter, reduceLevels, effortLevel, filteredAlpha);
+                        FilterTrial? trial = EncodeAlphaInternal(alpha, width, height, method, filter, reduceLevels, effortLevel, filteredAlpha,
+                                                                 cancellationToken);
                         if (trial == null) return null;
                         if (trial.Score < best.Score) best = trial;
                     }
@@ -157,7 +164,8 @@ namespace WebPSharp.Alpha
             }
             else
             {
-                FilterTrial? trial = EncodeAlphaInternal(alpha, width, height, method, AlphaFiltersEnc.FilterNone, reduceLevels, effortLevel, null);
+                FilterTrial? trial = EncodeAlphaInternal(alpha, width, height, method, AlphaFiltersEnc.FilterNone, reduceLevels, effortLevel, null,
+                                                         cancellationToken);
                 if (trial == null) return null;
                 best = trial;
             }
@@ -206,7 +214,8 @@ namespace WebPSharp.Alpha
             {
                 try
                 {
-                    output = ApplyFiltersAndEncode(quantAlpha, width, height, dataSize, method, filter, reduceLevels, effortLevel);
+                    output = ApplyFiltersAndEncode(quantAlpha, width, height, dataSize, method, filter, reduceLevels, effortLevel,
+                                                   pic.CancellationToken);
                 }
                 catch (OutOfMemoryException)
                 {
@@ -214,7 +223,11 @@ namespace WebPSharp.Alpha
                 }
                 ok = output != null;
             }
-            if (!ok) pic.SetError(WebPEncodeError.OutOfMemory); // imprecise, as libwebp
+            if (!ok)
+            {
+                // Imprecise, as libwebp - except that a cancelled alpha encode (which libwebp can't have) is an abort.
+                pic.SetError(pic.CancellationToken.IsCancellationRequested ? WebPEncodeError.UserAbort : WebPEncodeError.OutOfMemory);
+            }
             return output;
         }
     }

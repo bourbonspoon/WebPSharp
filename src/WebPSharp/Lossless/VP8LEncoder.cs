@@ -603,17 +603,18 @@ namespace WebPSharp.Lossless
             bw.PutBits((uint)symbol, depth);
         }
 
-        /// <summary>EncodeImageNoHuffman: cache-bits = 0, a single histogram.</summary>
+        /// <summary>EncodeImageNoHuffman: cache-bits = 0, a single histogram. pic and percent are for progress.</summary>
         static void EncodeImageNoHuffman(VP8LBitWriter bw, uint[] argb, VP8LHashChain hashChain, VP8LBackwardRefs[] refsArray,
-                                         int width, int height, int quality, bool lowEffort)
+                                         int width, int height, int quality, bool lowEffort,
+                                         WebPPicture pic, int percentRange, ref int percent)
         {
             var huffTree = new HuffmanTree[3 * CodeLengthCodes];
             var histogramSymbols = new uint[1];
 
-            BackwardReferences.HashChainFill(hashChain, quality, argb, width, height, lowEffort);
+            BackwardReferences.HashChainFill(hashChain, quality, argb, width, height, lowEffort, pic, percentRange / 2, ref percent);
             BackwardReferences.GetBackwardReferences(width, height, argb, quality, false,
                                                      BackwardReferences.kLZ77Standard | BackwardReferences.kLZ77RLE, 0, false, hashChain,
-                                                     refsArray, out int cacheBits);
+                                                     refsArray, out int cacheBits, pic, percentRange - percentRange / 2, ref percent);
             VP8LBackwardRefs refs = refsArray[0];
             var histogramImage = new VP8LHistogramSet(1, cacheBits);
             histogramImage.Clear();
@@ -635,8 +636,10 @@ namespace WebPSharp.Lossless
 
         static void EncodeImageInternal(VP8LBitWriter bw, uint[] argb, VP8LHashChain hashChain, VP8LBackwardRefs[] refsArray, VP8LBackwardRefs[] refsFrom2,
                                         int width, int height, int quality, bool lowEffort, CrunchConfig config, ref int cacheBits,
-                                        int histogramBitsIn, long initBytePosition)
+                                        int histogramBitsIn, long initBytePosition, WebPPicture pic, int percentRange, ref int percent)
         {
+            int remainingPercent = percentRange;
+            int percentStart = percent;
             int histogramImageXysize = LosslessEncDsp.SubSampleSize(width, histogramBitsIn) * LosslessEncDsp.SubSampleSize(height, histogramBitsIn);
             var huffTree = new HuffmanTree[3 * CodeLengthCodes];
             var histogramArgb = new uint[histogramImageXysize];
@@ -645,7 +648,10 @@ namespace WebPSharp.Lossless
             var hashChainHistogram = new VP8LHashChain(histogramImageXysize);
             long bwSizeBest = long.MaxValue;
 
-            BackwardReferences.HashChainFill(hashChain, quality, argb, width, height, lowEffort);
+            percentRange = remainingPercent / 5;
+            BackwardReferences.HashChainFill(hashChain, quality, argb, width, height, lowEffort, pic, percentRange, ref percent);
+            percentStart += percentRange;
+            remainingPercent -= percentRange;
 
             int cacheBitsInit = cacheBits == 0 ? MaxColorCacheBits : cacheBits;
             if (config.SubConfigsSize > 1 || config.SubConfigs[0].DoNoCache)
@@ -656,8 +662,12 @@ namespace WebPSharp.Lossless
             for (int subConfigsIdx = 0; subConfigsIdx < config.SubConfigsSize; ++subConfigsIdx)
             {
                 CrunchSubConfig subConfig = config.SubConfigs[subConfigsIdx];
+                int iRemainingPercent = remainingPercent / config.SubConfigsSize;
+                int iPercentRange = iRemainingPercent / 4;
+                iRemainingPercent -= iPercentRange;
                 BackwardReferences.GetBackwardReferences(width, height, argb, quality, lowEffort, subConfig.Lz77, cacheBitsInit,
-                                                         subConfig.DoNoCache, hashChain, refsArray, out int cacheBitsBest);
+                                                         subConfig.DoNoCache, hashChain, refsArray, out int cacheBitsBest,
+                                                         pic, iPercentRange, ref percent);
                 for (int iCache = 0; iCache < (subConfig.DoNoCache ? 2 : 1); ++iCache)
                 {
                     int cacheBitsTmp = iCache == 0 ? cacheBitsBest : 0;
@@ -666,8 +676,11 @@ namespace WebPSharp.Lossless
 
                     bw.Reset(bwInit);
 
+                    iPercentRange = iRemainingPercent / 3;
+                    iRemainingPercent -= iPercentRange;
                     VP8LHistogramSet histogramImage = Histogram.GetHistoImageSymbols(width, height, refsArray[iCache], quality, lowEffort,
-                                                                                    histogramBits, cacheBitsTmp, histogramArgb);
+                                                                                    histogramBits, cacheBitsTmp, histogramArgb,
+                                                                                    pic, iPercentRange, ref percent);
                     HuffmanTreeCode[] huffmanCodes = GetHuffBitLengthsAndCodes(histogramImage);
 
                     if (cacheBitsTmp > 0)
@@ -692,9 +705,11 @@ namespace WebPSharp.Lossless
                     {
                         histogramBits = PredictorEnc.OptimizeSampling(histogramArgb, 0, width, height, histogramBitsIn, MaxHuffmanBits);
                         bw.PutBits((uint)(histogramBits - 2), 3);
+                        iPercentRange = iRemainingPercent / 2;
+                        iRemainingPercent -= iPercentRange;
                         EncodeImageNoHuffman(bw, histogramArgb, hashChainHistogram, refsFrom2,
                                              LosslessEncDsp.SubSampleSize(width, histogramBits), LosslessEncDsp.SubSampleSize(height, histogramBits),
-                                             quality, lowEffort);
+                                             quality, lowEffort, pic, iPercentRange, ref percent);
                     }
 
                     {
@@ -720,6 +735,8 @@ namespace WebPSharp.Lossless
                 }
             }
             VP8LBitWriter.Swap(bw, bwBest);
+
+            pic.ReportProgressOrAbort(percentStart + remainingPercent, ref percent);
         }
 
         // ------------------------------------------------------------------ transforms
@@ -731,31 +748,37 @@ namespace WebPSharp.Lossless
             LosslessEncDsp.SubtractGreenFromBlueAndRed(enc.Argb, 0, width * height);
         }
 
-        static int ApplyPredictFilter(Enc enc, int width, int height, int quality, bool lowEffort, bool usedSubtractGreen, VP8LBitWriter bw)
+        static int ApplyPredictFilter(Enc enc, int width, int height, int quality, bool lowEffort, bool usedSubtractGreen, VP8LBitWriter bw,
+                                      int percentRange, ref int percent)
         {
             int nearLosslessStrength = enc.UsePalette ? 100 : enc.Config.NearLossless;
             int maxBits = ClampBits(width, height, enc.PredictorTransformBits, MinTransformBits, MaxTransformBits, MaxPredictorImageSize);
             int minBits = ClampBits(width, height, maxBits - 2 * (enc.Config.Method > 4 ? enc.Config.Method - 4 : 0),
                                     MinTransformBits, MaxTransformBits, MaxPredictorImageSize);
             int bestBits = PredictorEnc.ResidualImage(width, height, minBits, maxBits, lowEffort, enc.Argb, enc.ArgbScratch, enc.MaxDiffs,
-                                                      enc.TransformData, nearLosslessStrength, enc.Config.Exact, usedSubtractGreen);
+                                                      enc.TransformData, nearLosslessStrength, enc.Config.Exact, usedSubtractGreen,
+                                                      enc.Pic, percentRange / 2, ref percent);
             bw.PutBits(TransformPresent, 1);
             bw.PutBits(PredictorTransform, 2);
             bw.PutBits((uint)(bestBits - MinTransformBits), NumTransformBits);
             EncodeImageNoHuffman(bw, enc.TransformData, enc.HashChain, enc.Refs,
-                                 LosslessEncDsp.SubSampleSize(width, bestBits), LosslessEncDsp.SubSampleSize(height, bestBits), quality, lowEffort);
+                                 LosslessEncDsp.SubSampleSize(width, bestBits), LosslessEncDsp.SubSampleSize(height, bestBits), quality, lowEffort,
+                                 enc.Pic, percentRange - percentRange / 2, ref percent);
             return bestBits;
         }
 
-        static int ApplyCrossColorFilter(Enc enc, int width, int height, int quality, bool lowEffort, VP8LBitWriter bw)
+        static int ApplyCrossColorFilter(Enc enc, int width, int height, int quality, bool lowEffort, VP8LBitWriter bw,
+                                         int percentRange, ref int percent)
         {
             int minBits = enc.CrossColorTransformBits;
-            int bestBits = PredictorEnc.ColorSpaceTransform(width, height, minBits, quality, enc.Argb, enc.TransformData);
+            int bestBits = PredictorEnc.ColorSpaceTransform(width, height, minBits, quality, enc.Argb, enc.TransformData,
+                                                            enc.Pic, percentRange / 2, ref percent);
             bw.PutBits(TransformPresent, 1);
             bw.PutBits(CrossColorTransform, 2);
             bw.PutBits((uint)(bestBits - MinTransformBits), NumTransformBits);
             EncodeImageNoHuffman(bw, enc.TransformData, enc.HashChain, enc.Refs,
-                                 LosslessEncDsp.SubSampleSize(width, bestBits), LosslessEncDsp.SubSampleSize(height, bestBits), quality, lowEffort);
+                                 LosslessEncDsp.SubSampleSize(width, bestBits), LosslessEncDsp.SubSampleSize(height, bestBits), quality, lowEffort,
+                                 enc.Pic, percentRange - percentRange / 2, ref percent);
             return bestBits;
         }
 
@@ -905,7 +928,7 @@ namespace WebPSharp.Lossless
             enc.ArgbContent = kEncoderPalette;
         }
 
-        static void EncodePalette(VP8LBitWriter bw, bool lowEffort, Enc enc)
+        static void EncodePalette(VP8LBitWriter bw, bool lowEffort, Enc enc, int percentRange, ref int percent)
         {
             var tmpPalette = new uint[MaxPaletteSize];
             int paletteSize = enc.PaletteSize;
@@ -916,7 +939,7 @@ namespace WebPSharp.Lossless
             bw.PutBits((uint)(encodedPaletteSize - 1), 8);
             for (int i = encodedPaletteSize - 1; i >= 1; --i) tmpPalette[i] = LosslessEncDsp.SubPixels(palette[i], palette[i - 1]);
             tmpPalette[0] = palette[0];
-            EncodeImageNoHuffman(bw, tmpPalette, enc.HashChain, enc.Refs, encodedPaletteSize, 1, 20, lowEffort);
+            EncodeImageNoHuffman(bw, tmpPalette, enc.HashChain, enc.Refs, encodedPaletteSize, 1, 20, lowEffort, enc.Pic, percentRange, ref percent);
         }
 
         // ------------------------------------------------------------------ main calls
@@ -929,6 +952,7 @@ namespace WebPSharp.Lossless
             int width = picture.Width;
             int height = picture.Height;
             long bytePosition = bw.NumBytes;
+            int percent = 2;  // for WebPProgressHook
             long bestSize = long.MaxValue;
             VP8LBitWriter.State bwInit = bw.GetState();
             var bwBest = new VP8LBitWriter(0);
@@ -941,6 +965,7 @@ namespace WebPSharp.Lossless
             for (int idx = 0; idx < numCrunchConfigs; ++idx)
             {
                 int entropyIdx = crunchConfigs[idx].EntropyIdx;
+                int remainingPercent = 97 / numCrunchConfigs, percentRange;
                 enc.UsePalette = entropyIdx == kPalette || entropyIdx == kPaletteAndSpatial;
                 enc.UseSubtractGreen = entropyIdx == kSubGreen || entropyIdx == kSpatialSubGreen;
                 enc.UsePredict = entropyIdx == kSpatial || entropyIdx == kSpatialSubGreen || entropyIdx == kPaletteAndSpatial;
@@ -977,10 +1002,16 @@ namespace WebPSharp.Lossless
                             break;
                         }
                     }
-                    if (isDuplicate) continue;
+                    if (isDuplicate)
+                    {
+                        picture.ReportProgressOrAbort(percent + remainingPercent, ref percent);
+                        continue;
+                    }
                     Array.Copy(enc.Palette, testedPalettes[numTestedPalettes], enc.PaletteSize);
                     ++numTestedPalettes;
-                    EncodePalette(bw, lowEffort, enc);
+                    percentRange = remainingPercent / 4;
+                    EncodePalette(bw, lowEffort, enc, percentRange, ref percent);
+                    remainingPercent -= percentRange;
                     MapImageFromPalette(enc);
                     if (enc.PaletteSize < (1 << MaxColorCacheBits))
                         enc.CacheBits = LosslessEncDsp.BitsLog2Floor((uint)enc.PaletteSize) + 1;
@@ -990,12 +1021,22 @@ namespace WebPSharp.Lossless
                     MakeInputImageCopy(enc);
 
                 if (enc.UseSubtractGreen) ApplySubtractGreen(enc, enc.CurrentWidth, height, bw);
-                if (enc.UsePredict) ApplyPredictFilter(enc, enc.CurrentWidth, height, quality, lowEffort, enc.UseSubtractGreen, bw);
-                if (enc.UseCrossColor) ApplyCrossColorFilter(enc, enc.CurrentWidth, height, quality, lowEffort, bw);
+                if (enc.UsePredict)
+                {
+                    percentRange = remainingPercent / 3;
+                    ApplyPredictFilter(enc, enc.CurrentWidth, height, quality, lowEffort, enc.UseSubtractGreen, bw, percentRange, ref percent);
+                    remainingPercent -= percentRange;
+                }
+                if (enc.UseCrossColor)
+                {
+                    percentRange = remainingPercent / 2;
+                    ApplyCrossColorFilter(enc, enc.CurrentWidth, height, quality, lowEffort, bw, percentRange, ref percent);
+                    remainingPercent -= percentRange;
+                }
                 bw.PutBits(0, 1); // No more transforms.
 
                 EncodeImageInternal(bw, enc.Argb, enc.HashChain, enc.Refs, enc.RefsFrom2, enc.CurrentWidth, height, quality, lowEffort,
-                                    crunchConfigs[idx], ref enc.CacheBits, enc.HistoBits, bytePosition);
+                                    crunchConfigs[idx], ref enc.CacheBits, enc.HistoBits, bytePosition, picture, remainingPercent, ref percent);
 
                 if (bw.NumBytes < bestSize)
                 {
@@ -1051,6 +1092,7 @@ namespace WebPSharp.Lossless
         public static bool EncodeImage(WebPEncoderOptions config, WebPPicture pic, WebPWriter writer)
         {
             if (pic.Argb == null) return pic.SetError(WebPEncodeError.NullParameter);
+            int percent = 0;
             int width = pic.Width;
             int height = pic.Height;
             long initialSize = config.ImageHint == WebPImageHint.Graph ? (long)width * height : (long)width * height * 2;
@@ -1064,13 +1106,19 @@ namespace WebPSharp.Lossless
                 return pic.SetError(WebPEncodeError.OutOfMemory);
             }
 
+            if (!pic.ReportProgress(1, ref percent)) return pic.SetError(WebPEncodeError.UserAbort);
+
             // WriteImageSize, WriteRealAlphaAndVersion.
             bw.PutBits((uint)(width - 1), ImageSizeBits);
             bw.PutBits((uint)(height - 1), ImageSizeBits);
             bw.PutBits(HasTransparency(pic) ? 1u : 0u, 1);
             bw.PutBits(0, 3); // VP8L_VERSION
 
+            if (!pic.ReportProgress(2, ref percent)) return pic.SetError(WebPEncodeError.UserAbort);
+
             if (!EncodeStream(config, pic, bw)) return false;
+
+            if (!pic.ReportProgress(99, ref percent)) return pic.SetError(WebPEncodeError.UserAbort);
 
             // WriteImage.
             bw.Finish();
@@ -1095,6 +1143,7 @@ namespace WebPSharp.Lossless
                 padByte[0] = 0;
                 writer.Write(padByte);
             }
+            if (!pic.ReportProgress(100, ref percent)) return pic.SetError(WebPEncodeError.UserAbort);
             return true;
         }
 

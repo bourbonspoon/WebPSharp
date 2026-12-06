@@ -37,15 +37,16 @@ namespace WebPSharp
 
         /// <summary>
         /// Reads a file's metadata chunks, as webpmux -get icc/exif/xmp. Fields the file doesn't have are null.
-        /// Throws <see cref="WebPMuxException"/> if the file isn't a valid WebP container.
         /// </summary>
+        /// <exception cref="ArgumentNullException"><paramref name="webp"/> is null.</exception>
+        /// <exception cref="WebPMuxException">The file isn't a valid WebP container (BadData).</exception>
         public static WebPMetadata Read(byte[] webp)
         {
             WebPMux mux = WebPMux.Create(webp);
             return new WebPMetadata(mux.GetChunk("ICCP"), mux.GetChunk("EXIF"), mux.GetChunk("XMP "));
         }
 
-        /// <summary>As <see cref="Read"/>, returning false instead of throwing.</summary>
+        /// <summary>As <see cref="Read"/>, returning false instead of throwing (null gives false too).</summary>
         public static bool TryRead(byte[] webp, out WebPMetadata? metadata)
         {
             metadata = null;
@@ -58,8 +59,10 @@ namespace WebPSharp
         /// Returns a copy of <paramref name="webp"/> with metadata set, as webpmux -set icc/exif/xmp (and -strip): for each
         /// field, null leaves the file's chunk as it is, an empty array removes it, and anything else replaces it.
         /// The file is rewritten by <see cref="WebPMux"/>, so the output is what webpmux writes.
-        /// Throws <see cref="WebPMuxException"/> if the file isn't a valid WebP container.
         /// </summary>
+        /// <exception cref="ArgumentNullException"><paramref name="webp"/> or <paramref name="metadata"/> is null.</exception>
+        /// <exception cref="ArgumentException">A field is too big for a chunk.</exception>
+        /// <exception cref="WebPMuxException">The file isn't a valid WebP container (BadData), or webpmux would refuse to write the result (InvalidArgument).</exception>
         public static byte[] Apply(byte[] webp, WebPMetadata metadata)
         {
             if (metadata == null) throw new ArgumentNullException(nameof(metadata));

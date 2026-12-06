@@ -166,17 +166,16 @@ namespace WebPSharp.Tests
         };
 
         [Theory, MemberData(nameof(InvalidCrops))]
-        public void InvalidCropsThrowInvalidParam(string name, int x, int y, int w, int h)
+        public void InvalidCropsThrowArgumentOutOfRange(string name, int x, int y, int w, int h)
         {
             byte[] data = File.ReadAllBytes(TestData.PathOf(name));
             var options = new WebPDecodeOptions { CropLeft = x, CropTop = y, CropWidth = w, CropHeight = h };
-            var e = Assert.Throws<WebPException>(() => WebPDecoder.Decode(data, WebPPixelFormat.Rgba32, options));
-            Assert.Equal(WebPStatus.InvalidParam, e.Status);
-            e = Assert.Throws<WebPException>(() => WebPDecoder.DecodeInto(data, new byte[1 << 20], WebPPixelFormat.Rgba32, 0, options));
-            Assert.Equal(WebPStatus.InvalidParam, e.Status);
+            var e = Assert.Throws<ArgumentOutOfRangeException>(() => WebPDecoder.Decode(data, WebPPixelFormat.Rgba32, options));
+            Assert.Equal("options", e.ParamName);
+            e = Assert.Throws<ArgumentOutOfRangeException>(() => WebPDecoder.DecodeInto(data, new byte[1 << 20], WebPPixelFormat.Rgba32, 0, options));
+            Assert.Equal("options", e.ParamName);
             options.ScaledWidth = 7;
-            e = Assert.Throws<WebPException>(() => WebPDecoder.Decode(data, WebPPixelFormat.Rgba32, options));
-            Assert.Equal(WebPStatus.InvalidParam, e.Status);
+            Assert.Throws<ArgumentOutOfRangeException>(() => WebPDecoder.Decode(data, WebPPixelFormat.Rgba32, options));
         }
 
         [Fact]
@@ -219,7 +218,7 @@ namespace WebPSharp.Tests
             WebPDecoder.FitWithin(info, new WebPDecodeOptions { CropWidth = 100, CropHeight = 80 }, 256, out sw, out sh);
             Assert.Equal((0, 0), (sw, sh)); // the crop already fits
 
-            Assert.Throws<WebPException>(() => WebPDecoder.GetOutputSize(info, new WebPDecodeOptions { CropLeft = 11158, CropWidth = 1, CropHeight = 1 }, out _, out _));
+            Assert.Throws<ArgumentOutOfRangeException>(() => WebPDecoder.GetOutputSize(info, new WebPDecodeOptions { CropLeft = 11158, CropWidth = 1, CropHeight = 1 }, out _, out _));
         }
 
         [Fact]

@@ -309,7 +309,7 @@ namespace WebPSharp.Lossy
             uv_alpha_sum += best_uv_alpha;
         }
 
-        void ResetAllMBInfo()
+        bool ResetAllMBInfo()
         {
             for (int n = 0; n < mb_w * mb_h; ++n)
             {
@@ -326,6 +326,7 @@ namespace WebPSharp.Lossy
             // Note: we can't compute this 'alpha' / 'uv_alpha' -> set to default value.
             alpha = 0;
             uv_alpha = 0;
+            return pic.ReportProgress(percent + 20, ref percent);
         }
 
         // Main analysis loop:
@@ -338,6 +339,7 @@ namespace WebPSharp.Lossy
         // this stage.
         bool VP8EncAnalyze()
         {
+            bool ok = true;
             bool do_segments =
                 config.EmulateJpegSize ||  // We need the complexity evaluation.
                 (segment_num_segments > 1) ||
@@ -351,23 +353,33 @@ namespace WebPSharp.Lossy
                 var it = new VP8EncIterator(this);
                 it.VP8IteratorSetRow(0);
                 it.VP8IteratorSetCountDown(last_row * mb_w);
+                // DoSegmentsJob; a single job records the progress (delta_progress = 20).
+                const int delta_progress = 20;
                 if (!it.VP8IteratorIsDone())
                 {
                     do
                     {
                         it.VP8IteratorImport(scratch.tmp32);
                         MBAnalyze(it, alphas, ref alpha_sum, ref uv_alpha_sum);
-                    } while (it.VP8IteratorNext());
+                        ok = it.VP8IteratorProgress(delta_progress);
+                    } while (ok && it.VP8IteratorNext());
                 }
-                alpha = alpha_sum / total_mb;
-                uv_alpha = uv_alpha_sum / total_mb;
-                AssignSegments(alphas);
+                if (ok)
+                {
+                    alpha = alpha_sum / total_mb;
+                    uv_alpha = uv_alpha_sum / total_mb;
+                    AssignSegments(alphas);
+                }
             }
             else
             {  // Use only one default segment.
-                ResetAllMBInfo();
+                ok = ResetAllMBInfo();
             }
-            return true;
+            if (!ok)
+            {
+                return pic.ErrorCode != WebPEncodeError.Ok ? false : pic.SetError(WebPEncodeError.OutOfMemory);  // imprecise
+            }
+            return ok;
         }
     }
 }

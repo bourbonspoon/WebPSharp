@@ -472,8 +472,10 @@ namespace WebPSharp.Lossy
             ResetStats();
         }
 
-        ulong OneStatPass(int rd_opt, int nb_mbs, PassStats s)
+        // Returns false if the user aborted. 'size_p0' is partition #0's estimated size.
+        bool OneStatPass(int rd_opt, int nb_mbs, int percent_delta, PassStats s, out ulong size_p0)
         {
+            size_p0 = 0;
             var it = Iterator();
             ulong size = 0;
             ulong p0 = 0;
@@ -494,6 +496,10 @@ namespace WebPSharp.Lossy
                 size += (ulong)(info.R + info.H);
                 p0 += (ulong)info.H;
                 distortion += (ulong)info.D;
+                if (percent_delta != 0 && !it.VP8IteratorProgress(percent_delta))
+                {
+                    return false;
+                }
                 it.VP8IteratorSaveBoundary();
             } while (it.VP8IteratorNext() && --nb_mbs > 0);
 
@@ -509,7 +515,8 @@ namespace WebPSharp.Lossy
             {
                 s.value = GetPSNR(distortion, pixel_count);
             }
-            return p0;
+            size_p0 = p0;
+            return true;
         }
 
         VP8EncIterator? iterator_;
@@ -528,6 +535,9 @@ namespace WebPSharp.Lossy
             bool ds = do_search;
             bool fast_probe = (m == 0 || m == 3) && !ds;
             int num_pass_left = config.Pass;
+            const int task_percent = 20;
+            int percent_per_pass = (task_percent + num_pass_left / 2) / num_pass_left;
+            int final_percent = percent + task_percent;
             int rd_opt = (m >= 3 || ds) ? RD_OPT_BASIC : RD_OPT_NONE;
             int nb_mbs = mb_w * mb_h;
             var stats = new PassStats();
@@ -551,7 +561,10 @@ namespace WebPSharp.Lossy
             while (num_pass_left-- > 0)
             {
                 bool is_last_pass = (Math.Abs(stats.dq) <= DQ_LIMIT) || (num_pass_left == 0) || (max_i4_header_bits == 0);
-                ulong size_p0 = OneStatPass(rd_opt, nb_mbs, stats);
+                if (!OneStatPass(rd_opt, nb_mbs, percent_per_pass, stats, out ulong size_p0))
+                {
+                    return false;
+                }
                 if (max_i4_header_bits > 0 && size_p0 > PARTITION0_SIZE_LIMIT)
                 {
                     ++num_pass_left;
@@ -576,7 +589,7 @@ namespace WebPSharp.Lossy
                 FinalizeTokenProbas();
             }
             VP8CalculateLevelCosts();  // finalize costs
-            return true;
+            return pic.ReportProgress(final_percent, ref percent);
         }
 
         //------------------------------------------------------------------------------
@@ -675,6 +688,7 @@ namespace WebPSharp.Lossy
                     ResetAfterSkip(this, it);
                 }
                 VP8StoreFilterStats(it);
+                ok = it.VP8IteratorProgress(20);
                 it.VP8IteratorSaveBoundary();
             } while (ok && it.VP8IteratorNext());
 
@@ -691,6 +705,7 @@ namespace WebPSharp.Lossy
             // Roughly refresh the proba eight times per pass
             int max_count = (mb_w * mb_h) >> 3;
             int num_pass_left = config.Pass;
+            int remaining_progress = 40;  // percents
             bool ds = do_search;
             VP8EncIterator it = null!;
             int rd_opt = rd_opt_level;
@@ -708,6 +723,9 @@ namespace WebPSharp.Lossy
                 ulong size_p0 = 0;
                 ulong distortion = 0;
                 int cnt = max_count;
+                // The final number of passes is not trivial to know in advance.
+                int pass_progress = remaining_progress / (2 + num_pass_left);
+                remaining_progress -= pass_progress;
                 it = Iterator();
                 SetLoopParams(stats.q);
                 if (is_last_pass)
@@ -737,6 +755,7 @@ namespace WebPSharp.Lossy
                     if (is_last_pass)
                     {
                         VP8StoreFilterStats(it);
+                        ok = it.VP8IteratorProgress(pass_progress);
                     }
                     it.VP8IteratorSaveBoundary();
                 } while (ok && it.VP8IteratorNext());
@@ -780,6 +799,7 @@ namespace WebPSharp.Lossy
                 ok = InitBitWriters();
                 if (ok) tokens.EmitTokens(parts[0], proba_coeffs);
             }
+            ok = ok && pic.ReportProgress(percent + remaining_progress, ref percent);
             return PostLoopFinalize(it, ok);
         }
     }

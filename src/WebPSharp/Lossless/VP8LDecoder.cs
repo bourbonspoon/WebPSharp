@@ -130,7 +130,7 @@ namespace WebPSharp.Lossless
         // ------------------------------------------------------------------ public entry
 
         /// <summary>
-        /// Decodes the VP8L bitstream data[offset..offset+size) into sink. Throws WebPException on error.
+        /// Decodes the VP8L bitstream data[offset..offset+size) into sink. Throws WebPDecodeException on error.
         /// If <paramref name="scaled"/>, the sink's size is the output size and rows are rescaled into it
         /// (libwebp's io->use_scaling path); otherwise it must be the crop window's size. <paramref name="crop"/>
         /// is applied first (io->use_cropping), and decoding stops at the window's bottom row, as libwebp does.
@@ -145,7 +145,7 @@ namespace WebPSharp.Lossless
             {
                 WebPStatus s = dec.Status == WebPStatus.Ok ? WebPStatus.BitstreamError : dec.Status;
                 if (s == WebPStatus.Suspended) s = WebPStatus.NotEnoughData;
-                throw new WebPException(s);
+                throw new WebPDecodeException(s);
             }
         }
 
@@ -1076,7 +1076,7 @@ namespace WebPSharp.Lossless
             {
                 // The whole ALPH chunk is available, so SUSPENDED means a truncated stream.
                 WebPStatus s = dec.Status == WebPStatus.Suspended || dec.Status == WebPStatus.Ok ? WebPStatus.BitstreamError : dec.Status;
-                throw new WebPException(s, "Could not decode alpha data.");
+                throw new WebPDecodeException(s, "Could not decode alpha data.");
             }
 
             // Special case: alpha that uses only the color indexing transform and no color cache
@@ -1089,7 +1089,7 @@ namespace WebPSharp.Lossless
             else
             {
                 alph.Use8bDecode = false;
-                if (!dec.AllocateInternalBuffers32b(alph.Width)) throw new WebPException(WebPStatus.OutOfMemory);
+                if (!dec.AllocateInternalBuffers32b(alph.Width)) throw new WebPDecodeException(WebPStatus.OutOfMemory);
             }
             return dec;
         }

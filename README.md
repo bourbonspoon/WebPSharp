@@ -73,6 +73,31 @@ set `Exact = true` (or `EncodeLossless(..., exact: true)`) to keep those too.
 frames, and picks the smaller dispose/blend method. Timestamps must not decrease. `Assemble(endTimestampMs, metadata)`
 adds ICC/EXIF/XMP.
 
+### Errors
+
+One rule throughout: bad data, or an encode that fails, throws a `WebPException` - `WebPDecodeException` (with a
+`WebPStatus`) when a file can't be read, `WebPEncodeException` (`WebPEncodeError`) when an image can't be encoded,
+`WebPMuxException` (`WebPMuxError`) when a container can't be read or written. Bad arguments or misuse throw .NET's
+own: `ArgumentException` and its subclasses (an invalid option, a crop window outside the image, a decreasing
+timestamp), `InvalidOperationException` (adding a frame after `Assemble`). So `catch (WebPException)` catches every
+"this file/image won't go" failure and nothing that is a bug in the calling code. The `Try...` methods
+(`WebPDecoder.TryGetInfo`, `WebPMetadata.TryRead`, `WebPMux.TryCreate`) never throw for bad data.
+
+### Progress and cancellation
+
+Every encode takes an optional `IProgress<int>` and `CancellationToken` (libwebp's progress hook):
+
+```csharp
+byte[] webp = WebPEncoder.EncodeLossless(rgba, width, height, WebPPixelFormat.Rgba32, level: 9,
+                  progress: new Progress<int>(p => bar.Value = p), cancellationToken: token);
+```
+
+The percentages are libwebp's own, value for value (as `cwebp -progress` prints them): uneven steps, never down,
+ending at 100. `Report` is called synchronously on the encoding thread - `Progress<T>` passes it on to the thread
+it was made on. Cancelling throws `OperationCanceledException` within a few tens of milliseconds, even mid-way
+through a big lossless encode, and leaves nothing behind. `WebPAnimationEncoder.AddFrame` and `Assemble` take a
+token too (a cancelled `AddFrame` leaves the animation as it was). Neither changes the output.
+
 ## Unity
 
 Package Manager > + > Add package from git URL:

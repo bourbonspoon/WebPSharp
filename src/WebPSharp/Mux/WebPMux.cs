@@ -310,9 +310,13 @@ namespace WebPSharp
 
         // ------------------------------------------------------------ reading (muxread.c)
 
-        /// <summary>Parses a complete WebP file (WebPMuxCreate). Throws <see cref="WebPMuxException"/> if it isn't a valid one.</summary>
+        /// <summary>Parses a complete WebP file (WebPMuxCreate). The data is copied.</summary>
+        /// <exception cref="ArgumentNullException"><paramref name="data"/> is null.</exception>
+        /// <exception cref="WebPMuxException">The data isn't a valid WebP file (BadData).</exception>
         public static WebPMux Create(byte[] data) => Create(data, 0, data?.Length ?? 0);
 
+        /// <inheritdoc cref="Create(byte[])"/>
+        /// <exception cref="ArgumentOutOfRangeException"><paramref name="offset"/>/<paramref name="count"/> are outside <paramref name="data"/>.</exception>
         public static WebPMux Create(byte[] data, int offset, int count)
         {
             if (data == null) throw new ArgumentNullException(nameof(data));
@@ -322,7 +326,7 @@ namespace WebPSharp
             return mux;
         }
 
-        /// <summary>As <see cref="Create(byte[])"/>, returning false instead of throwing.</summary>
+        /// <summary>As <see cref="Create(byte[])"/>, returning false instead of throwing (null data gives false too).</summary>
         public static bool TryCreate(byte[] data, out WebPMux? mux)
         {
             mux = data == null ? null : CreateInternal(data, 0, data.Length);
@@ -494,7 +498,8 @@ namespace WebPSharp
             return WebPMuxError.Ok;
         }
 
-        /// <summary>Canvas size: from VP8X, else the set canvas size, else the single image's size.</summary>
+        /// <summary>Canvas size: from VP8X, else the set canvas size, else the single image's size (0 x 0 if there is none).</summary>
+        /// <exception cref="WebPMuxException">The VP8X chunk is invalid (BadData).</exception>
         public (int Width, int Height) GetCanvasSize()
         {
             WebPMuxError err = MuxGetCanvasInfo(out int w, out int h, out _);
@@ -503,6 +508,7 @@ namespace WebPSharp
         }
 
         /// <summary>The VP8X feature flags (or, without VP8X, Alpha if the image has alpha).</summary>
+        /// <exception cref="WebPMuxException">The VP8X chunk is invalid (BadData).</exception>
         public WebPFeatureFlags GetFeatures()
         {
             WebPMuxError err = MuxGetCanvasInfo(out _, out _, out uint flags);
@@ -541,11 +547,13 @@ namespace WebPSharp
         /// The payload of a non-image chunk ("ICCP", "EXIF", "XMP ", "ANIM", "VP8X" or any unknown one), or null if
         /// there is none (WebPMuxGetChunk). The array is a copy.
         /// </summary>
+        /// <exception cref="ArgumentNullException"><paramref name="fourcc"/> is null.</exception>
+        /// <exception cref="ArgumentException"><paramref name="fourcc"/> isn't 4 characters, or names an image chunk ("ANMF", "ALPH", "VP8 ", "VP8L"): read those with <see cref="GetFrame"/>.</exception>
         public byte[]? GetChunk(string fourcc)
         {
             uint tag = TagFromFourCC(fourcc);
             Idx idx = ChunkGetIndexFromTag(tag);
-            if (IsWpi(Chunks[(int)idx].Id)) throw new WebPMuxException(WebPMuxError.InvalidArgument, "Image chunks are read with GetFrame.");
+            if (IsWpi(Chunks[(int)idx].Id)) throw new ArgumentException("Image chunks are read with GetFrame.", nameof(fourcc));
             Chunk? chunk = idx != Idx.Unknown
                 ? ChunkSearchList(MuxGetChunkListFromId(Chunks[(int)idx].Id), 1, Chunks[(int)idx].Tag)
                 : ChunkSearchList(_unknown, 1, tag);
@@ -554,12 +562,14 @@ namespace WebPSharp
 
         /// <summary>
         /// The nth image or frame (1-based; 0 = the last), as a standalone .webp in <see cref="WebPMuxFrame.Bitstream"/>
-        /// (WebPMuxGetFrame). Throws NotFound if there is no such frame.
+        /// (WebPMuxGetFrame).
         /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">There's no such frame (libwebp's NotFound).</exception>
+        /// <exception cref="WebPMuxException">The frame's data is invalid (BadData).</exception>
         public WebPMuxFrame GetFrame(int nth)
         {
             int i = nth < 0 ? -1 : SearchImage(_images, nth); // nth is a uint32_t in libwebp
-            if (i < 0) throw new WebPMuxException(WebPMuxError.NotFound);
+            if (i < 0) throw new ArgumentOutOfRangeException(nameof(nth), nth, $"There is no frame {nth}: the mux has {_images.Count}.");
             MuxImage wpi = _images[i];
             var frame = new WebPMuxFrame();
             if (wpi.Header == null)
@@ -575,7 +585,7 @@ namespace WebPSharp
             else
             {
                 // MuxGetFrameInternal
-                if (wpi.Header.Tag != FormatConstants.TagANMF) throw new WebPMuxException(WebPMuxError.InvalidArgument);
+                if (wpi.Header.Tag != FormatConstants.TagANMF) throw new WebPMuxException(WebPMuxError.BadData);
                 byte[] bytes = wpi.Header.Data;
                 if (bytes.Length < Chunks[(int)Idx.Anmf].Size) throw new WebPMuxException(WebPMuxError.BadData);
                 frame.XOffset = 2 * GetLE24(bytes, 0);
@@ -591,6 +601,7 @@ namespace WebPSharp
         }
 
         /// <summary>The ANIM settings, or null if there's no ANIM chunk (WebPMuxGetAnimationParams).</summary>
+        /// <exception cref="WebPMuxException">The ANIM chunk is too short (BadData).</exception>
         public WebPMuxAnimParams? GetAnimationParams()
         {
             Chunk? anim = ChunkSearchList(_anim, 1, FormatConstants.TagANIM);
@@ -649,19 +660,25 @@ namespace WebPSharp
         /// Sets a non-image chunk ("ICCP", "EXIF", "XMP " or an unknown one), replacing any with the same name
         /// (WebPMuxSetChunk). The data is copied.
         /// </summary>
+        /// <exception cref="ArgumentNullException"><paramref name="fourcc"/> or <paramref name="data"/> is null.</exception>
+        /// <exception cref="ArgumentException"><paramref name="fourcc"/> isn't 4 characters or names an image chunk, or <paramref name="data"/> is too big for a chunk.</exception>
         public void SetChunk(string fourcc, byte[] data)
         {
             if (data == null) throw new ArgumentNullException(nameof(data));
-            if ((uint)data.Length > FormatConstants.MaxChunkPayload) throw new WebPMuxException(WebPMuxError.InvalidArgument);
+            if ((uint)data.Length > FormatConstants.MaxChunkPayload) throw new ArgumentException("The data is too big for a chunk.", nameof(data));
             WebPMuxError err = MuxSet(TagFromFourCC(fourcc), (byte[])data.Clone());
+            if (err == WebPMuxError.InvalidArgument) throw new ArgumentException("Image chunks are set with SetImage or PushFrame.", nameof(fourcc));
             if (err != WebPMuxError.Ok) throw new WebPMuxException(err);
         }
 
         /// <summary>Deletes every chunk with this name (WebPMuxDeleteChunk). False if there was none.</summary>
+        /// <exception cref="ArgumentNullException"><paramref name="fourcc"/> is null.</exception>
+        /// <exception cref="ArgumentException"><paramref name="fourcc"/> isn't 4 characters or names an image chunk (delete those with <see cref="DeleteFrame"/>).</exception>
         public bool DeleteChunk(string fourcc)
         {
             WebPMuxError err = MuxDeleteAllNamedData(TagFromFourCC(fourcc));
             if (err == WebPMuxError.NotFound) return false;
+            if (err == WebPMuxError.InvalidArgument) throw new ArgumentException("Image chunks are deleted with DeleteFrame.", nameof(fourcc));
             if (err != WebPMuxError.Ok) throw new WebPMuxException(err);
             return true;
         }
@@ -698,17 +715,21 @@ namespace WebPSharp
             uint imageTag = isLossless ? FormatConstants.TagVP8L : FormatConstants.TagVP8;
             if (alpha != null) wpi.Alpha = new Chunk(FormatConstants.TagALPH, (byte[])alpha.Clone());
             wpi.Img = new Chunk(imageTag, ReferenceEquals(image, bitstream) ? (byte[])image.Clone() : image);
-            return MuxImageFinalize(wpi) ? WebPMuxError.Ok : WebPMuxError.InvalidArgument;
+            // libwebp says INVALID_ARGUMENT: the argument is image data whose header can't be read.
+            return MuxImageFinalize(wpi) ? WebPMuxError.Ok : WebPMuxError.BadData;
         }
 
         /// <summary>
         /// Sets the (non-animated) image, replacing any images or frames (WebPMuxSetImage). <paramref name="bitstream"/>
         /// is a raw VP8/VP8L bitstream or a .webp file (whose first image is used, with its alpha).
         /// </summary>
+        /// <exception cref="ArgumentNullException"><paramref name="bitstream"/> is null.</exception>
+        /// <exception cref="ArgumentException"><paramref name="bitstream"/> is too big for a chunk.</exception>
+        /// <exception cref="WebPMuxException"><paramref name="bitstream"/> isn't a readable image (BadData).</exception>
         public void SetImage(byte[] bitstream)
         {
             if (bitstream == null) throw new ArgumentNullException(nameof(bitstream));
-            if ((uint)bitstream.Length > FormatConstants.MaxChunkPayload) throw new WebPMuxException(WebPMuxError.InvalidArgument);
+            if ((uint)bitstream.Length > FormatConstants.MaxChunkPayload) throw new ArgumentException("The bitstream is too big for a chunk.", nameof(bitstream));
             var wpi = new MuxImage();
             WebPMuxError err = SetAlphaAndImageChunks(bitstream, wpi);
             if (err != WebPMuxError.Ok) throw new WebPMuxException(err);
@@ -720,27 +741,30 @@ namespace WebPSharp
         /// Adds an animation frame at the end (WebPMuxPushFrame). Offsets are snapped down to even.
         /// <see cref="WebPMuxFrame.Id"/> must be <see cref="WebPChunkId.Anmf"/>, and a mux holding a still image can't take frames.
         /// </summary>
+        /// <exception cref="ArgumentNullException"><paramref name="frame"/> or its Bitstream is null.</exception>
+        /// <exception cref="ArgumentException">The frame's Id isn't Anmf, its bitstream is too big for a chunk, or its offsets, duration or dispose are out of range.</exception>
+        /// <exception cref="InvalidOperationException">The mux holds a still image (<see cref="SetImage"/>).</exception>
+        /// <exception cref="WebPMuxException">The frame's bitstream isn't a readable image (BadData).</exception>
         public void PushFrame(WebPMuxFrame frame)
         {
             if (frame == null) throw new ArgumentNullException(nameof(frame));
-            if (frame.Id != WebPChunkId.Anmf) throw new WebPMuxException(WebPMuxError.InvalidArgument);
-            if (frame.Bitstream == null || (uint)frame.Bitstream.Length > FormatConstants.MaxChunkPayload)
-                throw new WebPMuxException(WebPMuxError.InvalidArgument);
-            if (_images.Count > 0)
-            {
-                MuxImage image = _images[0];
-                WebPChunkId imageId = image.Header != null ? ChunkGetIdFromTag(image.Header.Tag) : WebPChunkId.Image;
-                if (imageId != frame.Id) throw new WebPMuxException(WebPMuxError.InvalidArgument); // conflicting frame types
-            }
-            var wpi = new MuxImage();
-            WebPMuxError err = SetAlphaAndImageChunks(frame.Bitstream, wpi);
-            if (err != WebPMuxError.Ok) throw new WebPMuxException(err);
-
+            if (frame.Id != WebPChunkId.Anmf) throw new ArgumentException("A frame's Id must be Anmf.", nameof(frame));
+            if (frame.Bitstream == null) throw new ArgumentNullException(nameof(frame), "The frame has no Bitstream.");
+            if ((uint)frame.Bitstream.Length > FormatConstants.MaxChunkPayload) throw new ArgumentException("The frame's bitstream is too big for a chunk.", nameof(frame));
             int x = frame.XOffset & ~1, y = frame.YOffset & ~1; // snap offsets to even
             int dispose = (int)frame.Dispose;
             if (x < 0 || x >= MaxPositionOffset || y < 0 || y >= MaxPositionOffset ||
                 frame.Duration < 0 || frame.Duration >= MaxDuration || dispose != (dispose & 1))
-                throw new WebPMuxException(WebPMuxError.InvalidArgument);
+                throw new ArgumentException("The frame's offsets (0 to 2^25 - 1), duration (0 to 2^24 - 1 ms) or dispose are out of range.", nameof(frame));
+            if (_images.Count > 0)
+            {
+                MuxImage image = _images[0];
+                WebPChunkId imageId = image.Header != null ? ChunkGetIdFromTag(image.Header.Tag) : WebPChunkId.Image;
+                if (imageId != frame.Id) throw new InvalidOperationException("The mux holds a still image: it can't take animation frames."); // conflicting frame types
+            }
+            var wpi = new MuxImage();
+            WebPMuxError err = SetAlphaAndImageChunks(frame.Bitstream, wpi);
+            if (err != WebPMuxError.Ok) throw new WebPMuxException(err);
 
             // CreateFrameData
             byte[] frameBytes = new byte[FormatConstants.AnmfChunkSize];
@@ -765,9 +789,11 @@ namespace WebPSharp
         }
 
         /// <summary>Sets the ANIM chunk (WebPMuxSetAnimationParams). Loop count 0-65535 (0 = forever).</summary>
+        /// <exception cref="ArgumentOutOfRangeException">The loop count isn't 0 to 65535.</exception>
         public void SetAnimationParams(WebPMuxAnimParams parameters)
         {
-            if (parameters.LoopCount < 0 || parameters.LoopCount >= MaxLoopCount) throw new WebPMuxException(WebPMuxError.InvalidArgument);
+            if (parameters.LoopCount < 0 || parameters.LoopCount >= MaxLoopCount)
+                throw new ArgumentOutOfRangeException(nameof(parameters), parameters.LoopCount, "LoopCount is 0 to 65535.");
             byte[] data = new byte[FormatConstants.AnimChunkSize];
             PutLE32(data, 0, parameters.BackgroundColor);
             PutLE16(data, 4, parameters.LoopCount);
@@ -779,12 +805,14 @@ namespace WebPSharp
         /// Sets the canvas size, dropping any VP8X chunk (it's rebuilt by Assemble) (WebPMuxSetCanvasSize).
         /// 0 x 0 means "from the frames".
         /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">A size is negative or over 2^24, the area is 2^32 or more, or only one of them is 0.</exception>
         public void SetCanvasSize(int width, int height)
         {
-            if (width < 0 || height < 0 || width > FormatConstants.MaxCanvasSize || height > FormatConstants.MaxCanvasSize)
-                throw new WebPMuxException(WebPMuxError.InvalidArgument);
-            if ((ulong)width * (ulong)height >= FormatConstants.MaxImageArea) throw new WebPMuxException(WebPMuxError.InvalidArgument);
-            if ((ulong)width * (ulong)height == 0 && (width | height) != 0) throw new WebPMuxException(WebPMuxError.InvalidArgument);
+            if (width < 0 || height < 0 || width > FormatConstants.MaxCanvasSize || height > FormatConstants.MaxCanvasSize ||
+                (ulong)width * (ulong)height >= FormatConstants.MaxImageArea ||
+                ((ulong)width * (ulong)height == 0 && (width | height) != 0))
+                throw new ArgumentOutOfRangeException(width < 0 || width > FormatConstants.MaxCanvasSize ? nameof(width) : nameof(height),
+                    "The canvas is 1 to 2^24 pixels each way and under 2^32 pixels in all, or 0 x 0 for the frames' size.");
             WebPMuxError err = MuxDeleteAllNamedData(FormatConstants.TagVP8X);
             if (err != WebPMuxError.Ok && err != WebPMuxError.NotFound) throw new WebPMuxException(err);
             _canvasWidth = width;
@@ -918,9 +946,12 @@ namespace WebPSharp
 
         /// <summary>
         /// Writes the WebP file (WebPMuxAssemble): RIFF, VP8X (rebuilt), ICCP, ANIM, images/frames, EXIF, XMP, unknown chunks.
-        /// Like libwebp it tidies the mux first (a lone full-canvas frame becomes a plain image) and throws
-        /// InvalidArgument if the result wouldn't be valid.
+        /// Like libwebp it tidies the mux first (a lone full-canvas frame becomes a plain image).
         /// </summary>
+        /// <exception cref="WebPMuxException">
+        /// The result wouldn't be a valid WebP file (InvalidArgument: no image, frames outside the canvas, an empty
+        /// metadata chunk, ...), or would be too big.
+        /// </exception>
         public byte[] Assemble()
         {
             WebPMuxError err = MuxCleanup();

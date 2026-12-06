@@ -7,6 +7,7 @@
 // every canvas here is a full-size ARGB array, and a "view" is a rectangle of one.
 
 using System;
+using System.Threading;
 using WebPSharp.Encoder;
 using WebPSharp.Internal;
 
@@ -54,7 +55,7 @@ namespace WebPSharp
     /// Encodes an animated WebP from whole-canvas frames (libwebp's WebPAnimEncoder, as used by img2webp and
     /// gif2webp): each frame is cropped to what changed, given the cheaper dispose/blend methods, and optionally made
     /// a keyframe. The output is byte-identical to libwebp's. Add frames in time order, then call
-    /// <see cref="Assemble(int)"/> once.
+    /// <see cref="Assemble(int, WebPMetadata?, CancellationToken)"/> once.
     /// <code>
     /// var enc = new WebPAnimationEncoder(width, height);
     /// enc.AddFrame(frame0, WebPPixelFormat.Rgba32, 0);
@@ -179,6 +180,10 @@ namespace WebPSharp
         int _outFrameCount;   // number of frames added to the mux so far (may differ from _inFrameCount: merging)
 
         readonly WebPMux _mux = new WebPMux();
+
+        // The token of the AddFrame/Assemble call in progress, given to every picture encoded (libwebp passes the
+        // frame's progress_hook on to its sub-frames the same way).
+        CancellationToken _cancellationToken;
 
         /// <summary>The canvas width every frame has.</summary>
         public int CanvasWidth => _canvasWidth;
@@ -644,7 +649,8 @@ namespace WebPSharp
         // would only reach a canvas copy that is always re-copied before it is read again.
         WebPEncodeError EncodeFrame(WebPEncoderOptions config, uint[] canvas, in FrameRectangle rect, out byte[]? output)
         {
-            var pic = new WebPPicture { Width = rect.Width, Height = rect.Height, UseArgb = true, ArgbStride = rect.Width };
+            var pic = new WebPPicture { Width = rect.Width, Height = rect.Height, UseArgb = true, ArgbStride = rect.Width,
+                                        CancellationToken = _cancellationToken };
             var argb = new uint[(long)rect.Width * rect.Height];
             for (int y = 0; y < rect.Height; y++)
             {
@@ -1233,6 +1239,14 @@ namespace WebPSharp
                 {
                     return e.Error;
                 }
+                catch (ArgumentException)  // libwebp's mux reports bad arguments as INVALID_ARGUMENT
+                {
+                    return WebPMuxError.InvalidArgument;
+                }
+                catch (InvalidOperationException)
+                {
+                    return WebPMuxError.InvalidArgument;
+                }
                 ++_outFrameCount;
                 curr.Release();
                 ++_start;
@@ -1265,44 +1279,56 @@ namespace WebPSharp
 
         /// <summary>
         /// Adds a whole-canvas frame shown from <paramref name="timestampMs"/> (WebPAnimEncoderAdd): its duration is
-        /// set by the next frame's timestamp, or by <see cref="Assemble(int)"/>. Timestamps must not decrease (equal
-        /// timestamps give a 0 ms frame), and a frame may last at most 2^24 - 1 ms.
+        /// set by the next frame's timestamp, or by <see cref="Assemble(int, WebPMetadata?, CancellationToken)"/>.
+        /// Timestamps must not decrease (equal timestamps give a 0 ms frame), and a frame may last at most 2^24 - 1 ms.
         /// <paramref name="options"/> are the frame's encoder settings; null means lossless at libwebp's defaults
         /// (as WebPAnimEncoderAdd with a NULL config). A frame identical to the previous one is merged into it.
-        /// Throws <see cref="ArgumentException"/> for a buffer too small for the canvas, and
-        /// <see cref="WebPEncodeException"/> if the frame can't be added (invalid options, a decreasing timestamp,
-        /// after <see cref="Assemble(int)"/>, or an encoding error); the animation is then left as it was.
+        /// If the call throws, the animation is left as it was: the frame can be added again.
         /// </summary>
+        /// <param name="cancellationToken">
+        /// Stops the frame's encodes (each frame is encoded several ways to find the smallest) and throws
+        /// <see cref="OperationCanceledException"/>; the animation is then left as it was. There's no progress
+        /// report: libwebp reports each of a frame's encodes from 0 to 100 separately, which says little.
+        /// </param>
+        /// <exception cref="ArgumentException"><paramref name="pixels"/> is too small for the canvas, <paramref name="stride"/> is smaller than a row, or <paramref name="options"/> are invalid.</exception>
+        /// <exception cref="ArgumentOutOfRangeException"><paramref name="timestampMs"/> is before the previous frame's, or 2^24 ms or more after it.</exception>
+        /// <exception cref="InvalidOperationException">The animation has been assembled.</exception>
+        /// <exception cref="WebPEncodeException">The frame couldn't be encoded (BadDimension: the changed area is wider or taller than 16383).</exception>
+        /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
         public void AddFrame(ReadOnlySpan<byte> pixels, WebPPixelFormat format, int timestampMs,
-                             WebPEncoderOptions? options = null, int stride = 0, bool flipVertically = false)
+                             WebPEncoderOptions? options = null, int stride = 0, bool flipVertically = false,
+                             CancellationToken cancellationToken = default)
         {
             int rowBytes = _canvasWidth * WebPDecoder.BytesPerPixel(format);
             if (stride == 0) stride = rowBytes;
             if (stride < rowBytes) throw new ArgumentException("Stride is smaller than a row.", nameof(stride));
             if ((long)stride * (_canvasHeight - 1) + rowBytes > pixels.Length) throw new ArgumentException("Pixel buffer is too small for the canvas.", nameof(pixels));
+            if (options != null && !options.IsValid())
+                throw new ArgumentException("A WebPEncoderOptions setting is out of range (see IsValid).", nameof(options));
+            CheckCanAdd(timestampMs, nameof(timestampMs));
+            cancellationToken.ThrowIfCancellationRequested();
 
-            CheckCanAdd(timestampMs);
-            WebPEncoderOptions config;
-            if (options != null)
-            {
-                if (!options.IsValid()) throw new WebPEncodeException(WebPEncodeError.InvalidConfiguration, "Invalid WebPEncoderOptions.");
-                config = options.Clone();  // later changes to the caller's options don't reach cached frames
-            }
-            else
-            {
-                config = new WebPEncoderOptions { Lossless = true };
-            }
+            // Later changes to the caller's options don't reach cached frames.
+            WebPEncoderOptions config = options != null ? options.Clone() : new WebPEncoderOptions { Lossless = true };
             WebPPicture frame = WebPPicture.ImportArgb(pixels, _canvasWidth, _canvasHeight, stride, format, flipVertically);
-            Add(frame.Argb, timestampMs, config);
+            _cancellationToken = cancellationToken;
+            try
+            {
+                Add(frame.Argb, timestampMs, config, nameof(timestampMs));
+            }
+            finally
+            {
+                _cancellationToken = default;
+            }
         }
 
         // The checks WebPAnimEncoderAdd makes before it changes anything.
-        void CheckCanAdd(int timestamp)
+        void CheckCanAdd(int timestamp, string paramName)
         {
             if (!_isFirstFrame && _count == 0)
             {
                 // Assemble() flushed all frames, including the previous one.
-                throw new WebPEncodeException(WebPEncodeError.InvalidConfiguration, "The animation is already assembled.");
+                throw new InvalidOperationException("The animation is already assembled.");
             }
             if (!_isFirstFrame)
             {
@@ -1310,16 +1336,16 @@ namespace WebPSharp
                 uint prevFrameDuration = unchecked((uint)timestamp - (uint)_prevTimestamp);
                 if (prevFrameDuration >= MaxDuration)
                 {
-                    throw new WebPEncodeException(WebPEncodeError.InvalidConfiguration,
+                    throw new ArgumentOutOfRangeException(paramName, timestamp,
                         "Timestamps must be non-decreasing (and at most 2^24 - 1 ms apart).");
                 }
             }
         }
 
         // WebPAnimEncoderAdd past argument validation; 'frame' null = the end timestamp.
-        void Add(uint[]? frame, int timestamp, WebPEncoderOptions? config)
+        void Add(uint[]? frame, int timestamp, WebPEncoderOptions? config, string paramName)
         {
-            CheckCanAdd(timestamp);
+            CheckCanAdd(timestamp, paramName);
             uint prevFrameDuration = 0;
             int prevDuration = 0;
             bool willSplit = false;
@@ -1379,6 +1405,10 @@ namespace WebPSharp
                     prev.KeyFrame.Duration = prevDuration;
                 }
             }
+            if (error == WebPEncodeError.UserAbort)
+            {
+                throw new OperationCanceledException("Adding the frame was cancelled.", _cancellationToken);
+            }
             if (error != WebPEncodeError.Ok) throw new WebPEncodeException(error);
             if (flushError != WebPMuxError.Ok) throw new WebPMuxException(flushError);
         }
@@ -1417,7 +1447,8 @@ namespace WebPSharp
             uint[] canvasBuf = _currCanvasCopy;
             if (!DecodeFrameOntoCanvas(frame.Bitstream, frame.XOffset, frame.YOffset, canvasBuf)) return null;
             // The whole canvas is encoded in place, so the second encode sees what the first changed, as libwebp.
-            var pic = new WebPPicture { Width = _canvasWidth, Height = _canvasHeight, UseArgb = true, Argb = canvasBuf, ArgbStride = _canvasWidth };
+            var pic = new WebPPicture { Width = _canvasWidth, Height = _canvasHeight, UseArgb = true, Argb = canvasBuf, ArgbStride = _canvasWidth,
+                                        CancellationToken = _cancellationToken };
             if (EncodePicture(_lastConfig!, pic, out byte[]? mem1) != WebPEncodeError.Ok) return null;
 
             if (_options.AllowMixed)
@@ -1448,23 +1479,40 @@ namespace WebPSharp
             {
                 return e.Error;
             }
+            catch (ArgumentOutOfRangeException)  // GetFrame: no such frame
+            {
+                return WebPMuxError.NotFound;
+            }
+            catch (ArgumentException)
+            {
+                return WebPMuxError.InvalidArgument;
+            }
         }
 
         /// <summary>
         /// Ends the animation at <paramref name="endTimestampMs"/>, which sets the last frame's duration, and returns
-        /// the .webp file (WebPAnimEncoderAdd(NULL, endTimestampMs) then WebPAnimEncoderAssemble, as img2webp).
-        /// A one-frame animation becomes a still image if that is smaller. Call it once: no frames can be added after.
+        /// the .webp file (WebPAnimEncoderAdd(NULL, endTimestampMs) then WebPAnimEncoderAssemble, as img2webp), with
+        /// an ICC profile, EXIF and/or XMP if <paramref name="metadata"/> has them (null or empty fields are left out).
+        /// A one-frame animation becomes a still image if that is smaller. No frames can be added after; calling it
+        /// again with the same end timestamp (say after a cancel) returns the file again.
         /// </summary>
-        public byte[] Assemble(int endTimestampMs)
+        /// <param name="cancellationToken">
+        /// Stops the one encode Assemble can make (a one-frame animation re-encoded as a still image) and throws
+        /// <see cref="OperationCanceledException"/>; call Assemble again to finish.
+        /// </param>
+        /// <exception cref="ArgumentOutOfRangeException"><paramref name="endTimestampMs"/> is before the last frame's timestamp, or 2^24 ms or more after it.</exception>
+        /// <exception cref="InvalidOperationException">No frames were added, or the animation was assembled with another end timestamp.</exception>
+        /// <exception cref="WebPException">Writing the file failed.</exception>
+        /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+        public byte[] Assemble(int endTimestampMs, WebPMetadata? metadata = null, CancellationToken cancellationToken = default)
         {
-            Add(null, endTimestampMs, null);
-            return AssembleInternal();
-        }
-
-        /// <summary>As <see cref="Assemble(int)"/>, adding an ICC profile, EXIF and/or XMP (null or empty fields are left out).</summary>
-        public byte[] Assemble(int endTimestampMs, WebPMetadata? metadata)
-        {
-            byte[] webp = Assemble(endTimestampMs);
+            if (_inFrameCount == 0) throw new InvalidOperationException("No frames to assemble.");
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!(_gotNullFrame && endTimestampMs == _prevTimestamp))  // not already ended there
+            {
+                Add(null, endTimestampMs, null, nameof(endTimestampMs));
+            }
+            byte[] webp = AssembleInternal(cancellationToken);
             return metadata == null ? webp : WebPMetadata.Apply(webp, WithoutEmpty(metadata));
         }
 
@@ -1472,7 +1520,15 @@ namespace WebPSharp
         /// Returns the .webp file without an end timestamp (WebPAnimEncoderAssemble alone): the last frame lasts the
         /// average duration of the frames before it (a single frame lasts 0 ms).
         /// </summary>
-        public byte[] Assemble() => AssembleInternal();
+        /// <exception cref="InvalidOperationException">No frames were added.</exception>
+        /// <exception cref="WebPException">Writing the file failed.</exception>
+        /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+        public byte[] Assemble(CancellationToken cancellationToken = default)
+        {
+            if (_inFrameCount == 0) throw new InvalidOperationException("No frames to assemble.");
+            cancellationToken.ThrowIfCancellationRequested();
+            return AssembleInternal(cancellationToken);
+        }
 
         static WebPMetadata WithoutEmpty(WebPMetadata m) => new WebPMetadata
         {
@@ -1481,9 +1537,8 @@ namespace WebPSharp
             Xmp = m.Xmp != null && m.Xmp.Length > 0 ? m.Xmp : null,
         };
 
-        byte[] AssembleInternal()
+        byte[] AssembleInternal(CancellationToken cancellationToken)
         {
-            if (_inFrameCount == 0) throw new InvalidOperationException("No frames to assemble.");
 
             if (!_gotNullFrame && _inFrameCount > 1 && _count > 0)
             {
@@ -1505,8 +1560,20 @@ namespace WebPSharp
 
             if (_outFrameCount == 1)
             {
-                err = OptimizeSingleFrame(ref webpData);
-                if (err != WebPMuxError.Ok) throw new WebPMuxException(err, "Assembling the WebP failed.");
+                _cancellationToken = cancellationToken;
+                try
+                {
+                    err = OptimizeSingleFrame(ref webpData);
+                }
+                finally
+                {
+                    _cancellationToken = default;
+                }
+                if (err != WebPMuxError.Ok)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();  // the re-encode was stopped
+                    throw new WebPMuxException(err, "Assembling the WebP failed.");
+                }
             }
             return webpData;
         }

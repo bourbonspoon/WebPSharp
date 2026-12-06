@@ -6,6 +6,7 @@
 
 using System;
 using System.Runtime.CompilerServices;
+using WebPSharp.Encoder;
 
 namespace WebPSharp.Lossless
 {
@@ -652,7 +653,7 @@ namespace WebPSharp.Lossless
             return costDiff;
         }
 
-        static void HistogramCombineGreedy(VP8LHistogramSet imageHisto)
+        static void HistogramCombineGreedy(VP8LHistogramSet imageHisto, WebPPicture pic)
         {
             int imageHistoSize = imageHisto.Size;
             VP8LHistogram[] histograms = imageHisto.Histograms;
@@ -665,6 +666,7 @@ namespace WebPSharp.Lossless
 
             while (q.Size > 0)
             {
+                pic.ThrowIfCancelled();  // WebPSharp: libwebp has no progress point here
                 int idx1 = q.Idx1[0];
                 int idx2 = q.Idx2[0];
                 HistogramAdd(histograms[idx2], histograms[idx1], histograms[idx1]);
@@ -692,7 +694,7 @@ namespace WebPSharp.Lossless
             }
         }
 
-        static bool HistogramCombineStochastic(VP8LHistogramSet imageHisto, int minClusterSize)
+        static bool HistogramCombineStochastic(VP8LHistogramSet imageHisto, int minClusterSize, WebPPicture pic)
         {
             uint seed = 1;
             int triesWithNoSuccess = 0;
@@ -707,6 +709,7 @@ namespace WebPSharp.Lossless
             var q = new HistoQueue(kHistoQueueSize);
             for (int iter = 0; iter < outerIters && imageHisto.Size >= minClusterSize && ++triesWithNoSuccess < numTriesNoSuccess; ++iter)
             {
+                pic.ThrowIfCancelled();  // WebPSharp: libwebp has no progress point here
                 long bestCost = q.Size == 0 ? 0 : q.CostDiff[0];
                 uint randRange = (uint)((imageHisto.Size - 1) * imageHisto.Size);
                 int numTries = imageHisto.Size / 2;
@@ -762,7 +765,8 @@ namespace WebPSharp.Lossless
         // ------------------------------------------------------------------ refinement
 
         static void HistogramRemapStreaming(int xsize, int histogramBits, int histoXsize, int histoYsize, int cacheBits,
-                                            VP8LBackwardRefs refs, VP8LHistogramSet clusters, VP8LHistogramSet outSet, uint[] symbols)
+                                            VP8LBackwardRefs refs, VP8LHistogramSet clusters, VP8LHistogramSet outSet, uint[] symbols,
+                                            WebPPicture pic)
         {
             var rowHistos = new VP8LHistogramSet(histoXsize, cacheBits);
             int outSize = clusters.Size;
@@ -774,6 +778,7 @@ namespace WebPSharp.Lossless
             int c = 0, cEnd = refs.Size;
             for (int ty = 0; ty < histoYsize; ++ty)
             {
+                pic.ThrowIfCancelled();  // WebPSharp: libwebp has no progress point here
                 int yEnd = (ty + 1) << histogramBits;
                 if (c >= cEnd || y >= yEnd)
                 {
@@ -838,9 +843,10 @@ namespace WebPSharp.Lossless
             return combineCostFactor;
         }
 
-        /// <summary>VP8LGetHistoImageSymbols: returns the final compact histogram set.</summary>
+        /// <summary>VP8LGetHistoImageSymbols: returns the final compact histogram set. pic and percent are for progress.</summary>
         public static VP8LHistogramSet GetHistoImageSymbols(int xsize, int ysize, VP8LBackwardRefs refs, int quality, bool lowEffort,
-                                                           int histogramBits, int cacheBits, uint[] histogramSymbols)
+                                                           int histogramBits, int cacheBits, uint[] histogramSymbols,
+                                                           WebPPicture pic, int percentRange, ref int percent)
         {
             int histoXsize = histogramBits != 0 ? LosslessEncDsp.SubSampleSize(xsize, histogramBits) : 1;
             int histoYsize = histogramBits != 0 ? LosslessEncDsp.SubSampleSize(ysize, histogramBits) : 1;
@@ -861,8 +867,8 @@ namespace WebPSharp.Lossless
             if (!lowEffort || !entropyCombine)
             {
                 int thresholdSize = (int)(1 + LosslessEncDsp.DivRound((long)quality * quality * quality * (MaxHistoGreedy - 1), 100 * 100 * 100));
-                bool doGreedy = HistogramCombineStochastic(imageHisto, thresholdSize);
-                if (doGreedy) HistogramCombineGreedy(imageHisto);
+                bool doGreedy = HistogramCombineStochastic(imageHisto, thresholdSize, pic);
+                if (doGreedy) HistogramCombineGreedy(imageHisto, pic);
             }
 
             int outSize = imageHisto.Size;
@@ -876,8 +882,9 @@ namespace WebPSharp.Lossless
             {
                 VP8LHistogramSet clusters = outHisto;
                 outHisto = new VP8LHistogramSet(outSize, cacheBits);
-                HistogramRemapStreaming(xsize, histogramBits, histoXsize, histoYsize, cacheBits, refs, clusters, outHisto, histogramSymbols);
+                HistogramRemapStreaming(xsize, histogramBits, histoXsize, histoYsize, cacheBits, refs, clusters, outHisto, histogramSymbols, pic);
             }
+            pic.ReportProgressOrAbort(percent + percentRange, ref percent);
             return outHisto;
         }
     }
