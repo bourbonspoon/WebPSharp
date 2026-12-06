@@ -6,7 +6,10 @@ using System;
 
 namespace WebPSharp
 {
-    /// <summary>Result of a decode, mirroring libwebp's VP8StatusCode.</summary>
+    /// <summary>
+    /// Result of a decode, mirroring libwebp's VP8StatusCode: <see cref="WebPDecodeException.Status"/>. InvalidParam is
+    /// kept for parity but not thrown: invalid decode options throw <see cref="ArgumentException"/>.
+    /// </summary>
     public enum WebPStatus
     {
         Ok = 0,
@@ -19,12 +22,32 @@ namespace WebPSharp
         NotEnoughData = 7,
     }
 
-    /// <summary>Thrown when a WebP file can't be read: the <see cref="Status"/> says why.</summary>
-    public sealed class WebPException : Exception
+    /// <summary>
+    /// The base of every WebPSharp failure that comes from the WebP data or the encoding itself: a file that can't be
+    /// read (<see cref="WebPDecodeException"/>), an image that can't be encoded (<see cref="WebPEncodeException"/>) or
+    /// a container that can't be parsed or written (<see cref="WebPMuxException"/>). Catch it to handle all three.
+    /// </summary>
+    /// <remarks>
+    /// Mistakes in the call itself are not WebPExceptions but the usual .NET ones: <see cref="ArgumentException"/>
+    /// (and <see cref="ArgumentNullException"/>, <see cref="ArgumentOutOfRangeException"/>) for invalid arguments or
+    /// options - a buffer that's too small, a crop outside the image, a quality of 101 - and
+    /// <see cref="InvalidOperationException"/> for a call the object's state doesn't allow. A cancelled encode throws
+    /// <see cref="OperationCanceledException"/>.
+    /// </remarks>
+    public abstract class WebPException : Exception
     {
+        protected WebPException(string message) : base(message) { }
+
+        protected WebPException(string message, Exception? innerException) : base(message, innerException) { }
+    }
+
+    /// <summary>Thrown when WebP data can't be decoded or parsed: the <see cref="Status"/> says why.</summary>
+    public sealed class WebPDecodeException : WebPException
+    {
+        /// <summary>Why the data couldn't be read (libwebp's VP8StatusCode).</summary>
         public WebPStatus Status { get; }
 
-        public WebPException(WebPStatus status, string? message = null)
+        public WebPDecodeException(WebPStatus status, string? message = null)
             : base(message ?? DefaultMessage(status))
         {
             Status = status;
@@ -107,13 +130,16 @@ namespace WebPSharp
         /// </summary>
         public int ScaledWidth { get; set; }
 
-        /// <summary>Decode at this height (libwebp's scaled_height): 0 = not scaled, or follows ScaledWidth's aspect ratio.</summary>
+        /// <summary>
+        /// Decode at this height (libwebp's scaled_height): 0 = not scaled, or follows ScaledWidth's aspect ratio.
+        /// Negative sizes throw <see cref="ArgumentOutOfRangeException"/>.
+        /// </summary>
         public int ScaledHeight { get; set; }
 
         /// <summary>
         /// Left edge of the part of the image to decode (libwebp's crop_left). Cropping is on when CropWidth and
         /// CropHeight are set (0 = no crop); the window must lie inside the image, or the decode throws
-        /// <see cref="WebPException"/> with <see cref="WebPStatus.InvalidParam"/>. Only the rows and macroblocks the
+        /// <see cref="ArgumentOutOfRangeException"/>. Only the rows and macroblocks the
         /// window needs are decoded. Lossy images snap CropLeft and CropTop down to even values (their chroma is
         /// half-size), as libwebp does; the output is still CropWidth x CropHeight. Cropping happens before scaling:
         /// ScaledWidth/ScaledHeight then apply to the cropped part. A still decode of an animation crops its first

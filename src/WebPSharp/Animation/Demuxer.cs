@@ -57,7 +57,7 @@ namespace WebPSharp.Animation
         {
             var d = new Demuxer(data, offset, size);
             WebPStatus status = d.ParseAll();
-            if (status != WebPStatus.Ok) throw new WebPException(status);
+            if (status != WebPStatus.Ok) throw new WebPDecodeException(status);
             return d;
         }
 

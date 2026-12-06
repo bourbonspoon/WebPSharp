@@ -31,7 +31,7 @@ namespace WebPSharp.Tests
         public void RejectsGarbage()
         {
             Assert.False(WebPDecoder.TryGetInfo(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 }, out _));
-            Assert.Throws<WebPException>(() => WebPDecoder.Decode(new byte[64]));
+            Assert.Throws<WebPDecodeException>(() => WebPDecoder.Decode(new byte[64]));
         }
     }
 }

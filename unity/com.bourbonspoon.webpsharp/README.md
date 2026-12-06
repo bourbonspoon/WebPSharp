@@ -56,5 +56,15 @@ enc.AddFrame(frame1, 100, new WebPEncoderOptions { Quality = 75 }); // or lossy
 byte[] movie = enc.Assemble(200);                              // the last frame lasts 100 ms
 ```
 
+Errors: unreadable data, or an encode that fails, throws a `WebPException` (`WebPDecodeException`,
+`WebPEncodeException` or `WebPMuxException`); bad arguments throw `ArgumentException` (a crop window outside the
+image, invalid options) and misuse `InvalidOperationException`. `catch (WebPException)` catches all of the former.
+
+Progress and cancellation: `EncodeToWebP(options, metadata, progress, cancellationToken)` and
+`AddFrame(texture, timestampMs, options, cancellationToken)`. Progress is reported on the calling thread, which for
+a texture is the main thread - so for a progress bar, copy the pixels (`texture.GetPixelData<byte>(0).ToArray()`)
+and call `WebPEncoder.Encode(..., progress, cancellationToken)` in a `Task.Run` with a `Progress<int>` made on the
+main thread. Cancelling throws `OperationCanceledException`.
+
 Without Unity, `WebPDecoder.Decode(bytes)` gives RGBA pixels (or BGRA, ARGB, RGB, BGR) and
 `WebPEncoder.Encode(pixels, width, height, format, options)` makes a .webp.

@@ -30,7 +30,7 @@ namespace WebPSharp.Internal
             if (o == null || (o.CropLeft == 0 && o.CropTop == 0 && o.CropWidth == 0 && o.CropHeight == 0)) return None;
             var r = new CropRequest(o.CropLeft, o.CropTop, o.CropWidth, o.CropHeight);
             if (!CheckBasic(r.X, r.Y, r.W, r.H))
-                throw new WebPException(WebPStatus.InvalidParam, "CropLeft and CropTop must be >= 0, CropWidth and CropHeight > 0.");
+                throw new System.ArgumentOutOfRangeException("options", "CropLeft and CropTop must be >= 0, CropWidth and CropHeight > 0.");
             return r;
         }
 
@@ -41,7 +41,7 @@ namespace WebPSharp.Internal
         public bool CheckBuffer(int imageWidth, int imageHeight)
         {
             if (!Check(imageWidth, imageHeight, X & ~1, Y & ~1, W, H))
-                throw new WebPException(WebPStatus.InvalidParam, "The crop window is outside the image.");
+                throw new System.ArgumentOutOfRangeException("options", "The crop window is outside the image.");
             return true;
         }
 
@@ -67,7 +67,7 @@ namespace WebPSharp.Internal
                 y &= ~1;
             }
             if (!Check(width, height, x, y, W, H))
-                throw new WebPException(WebPStatus.InvalidParam, "The crop window is outside the image.");
+                throw new System.ArgumentOutOfRangeException("options", "The crop window is outside the image.");
             return new CropWindow(x, y, x + W, y + H);
         }
     }

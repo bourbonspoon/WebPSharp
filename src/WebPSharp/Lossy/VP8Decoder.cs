@@ -45,7 +45,7 @@ namespace WebPSharp.Lossy
         /// <summary>
         /// Decodes the VP8 bitstream data[offset..offset+size) into sink. If alphaOffset >= 0, the ALPH
         /// payload alphaData[alphaOffset..+alphaSize) is decoded with Alpha.AlphaDecoder and applied.
-        /// Throws WebPException on error.
+        /// Throws WebPDecodeException on error.
         /// </summary>
         /// <remarks>
         /// If <paramref name="scaled"/>, the sink's size is the output size and the picture is rescaled into it
@@ -65,7 +65,7 @@ namespace WebPSharp.Lossy
             dec._cropRight = win.Right;
             dec._cropBottom = win.Bottom;
             if (!scaled && (win.Width != sink.Width || win.Height != sink.Height))
-                throw new WebPException(WebPStatus.BitstreamError, "VP8 frame size doesn't match the container.");
+                throw new WebPDecodeException(WebPStatus.BitstreamError, "VP8 frame size doesn't match the container.");
             dec._sink = sink;
             dec._layout = RgbLayout.For(sink.Format);
             dec._fancy = fancyUpsampling;
@@ -86,7 +86,7 @@ namespace WebPSharp.Lossy
             if (alphaOffset >= 0)
             {
                 byte[] plane = Alpha.AlphaDecoder.Decode(alphaData, alphaOffset, alphaSize, dec._picWidth, dec._picHeight, win.Bottom);
-                if (plane == null) throw new WebPException(WebPStatus.BitstreamError, "Could not decode alpha data.");
+                if (plane == null) throw new WebPDecodeException(WebPStatus.BitstreamError, "Could not decode alpha data.");
                 if (sink.AlphaIndex >= 0)
                 {
                     if (scaled) EmitRescaledAlpha(plane, dec._picWidth, win, sink);
@@ -119,7 +119,7 @@ namespace WebPSharp.Lossy
                     for (int x = 0, o = ai; x < outW; x++, o += 4) row[o] = a[x];
                     exported++;
                 }
-                if (imported == 0 && exported == 0) throw new WebPException(WebPStatus.BitstreamError, "Rescaler out of step.");
+                if (imported == 0 && exported == 0) throw new WebPDecodeException(WebPStatus.BitstreamError, "Rescaler out of step.");
             }
         }
 
@@ -217,7 +217,7 @@ namespace WebPSharp.Lossy
             for (int i = 0; i < _parts.Length; i++) _parts[i] = new VP8BitReader();
         }
 
-        static WebPException Error(WebPStatus status, string msg) => new WebPException(status, msg);
+        static WebPDecodeException Error(WebPStatus status, string msg) => new WebPDecodeException(status, msg);
 
         // ---------------------------------------------------------------- header parsing (vp8_dec.c)
 
@@ -1227,13 +1227,13 @@ namespace WebPSharp.Lossy
                 {
                     uLinesIn = su.Import(uvMbH - uvJ, cache.AsSpan(ioU + uvJ * uvStride), uvStride);
                     int vLinesIn = sv.Import(uvMbH - uvJ, cache.AsSpan(ioV + uvJ * uvStride), uvStride);
-                    if (uLinesIn != vLinesIn) throw new WebPException(WebPStatus.BitstreamError, "Rescaler out of step.");
+                    if (uLinesIn != vLinesIn) throw new WebPDecodeException(WebPStatus.BitstreamError, "Rescaler out of step.");
                     uvJ += uLinesIn;
                 }
                 int exported = ExportRGB(_lastY + numLinesOut);
                 numLinesOut += exported;
                 if (yLinesIn == 0 && uLinesIn == 0 && exported == 0)
-                    throw new WebPException(WebPStatus.BitstreamError, "Rescaler out of step.");
+                    throw new WebPDecodeException(WebPStatus.BitstreamError, "Rescaler out of step.");
             }
             return numLinesOut;
         }

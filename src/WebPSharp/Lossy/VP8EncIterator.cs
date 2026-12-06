@@ -29,6 +29,7 @@ namespace WebPSharp.Lossy
         public bool do_trellis;             // if true, perform extra level optimisation
         public int count_down;              // number of mb still to be processed
         public int count_down0;             // starting counter value (for progress)
+        public int percent0;                // saved initial progress percent
 
         public readonly double[]? lf_stats;  // filter stats (borrowed from enc)
         public readonly sbyte[]? top_derr;   // diffusion error (borrowed from enc), [mb_w][2][2]
@@ -52,6 +53,7 @@ namespace WebPSharp.Lossy
 
         public void VP8IteratorInit()
         {
+            percent0 = enc.percent;
             yuv_in = 0;
             yuv_out = yuv_in + YUV_SIZE_ENC;
             yuv_out2 = yuv_out + YUV_SIZE_ENC;
@@ -101,6 +103,19 @@ namespace WebPSharp.Lossy
         }
 
         public void VP8IteratorSetCountDown(int count) { count_down = count_down0 = count; }
+
+        /// <summary>Reports progress, from percent0 up to percent0 + delta as the macroblocks get done. False on abort.</summary>
+        public bool VP8IteratorProgress(int delta)
+        {
+            if (delta != 0 && enc.pic.HasProgressHook)
+            {
+                int done = count_down0 - count_down;
+                int percent = (count_down0 <= 0) ? percent0 : percent0 + delta * done / count_down0;
+                // WebPSharp: the token is checked per macroblock too, as the hook only runs when the percent changes.
+                return enc.pic.ReportProgress(percent, ref enc.percent) && enc.pic.KeepGoing();
+            }
+            return true;
+        }
 
         public bool VP8IteratorIsDone() => count_down <= 0;
 

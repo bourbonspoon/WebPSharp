@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Tim Gunn and the WebPSharp contributors. BSD-3-Clause: see LICENSE.md.
 
 using System;
+using System.Threading;
 using Unity.Collections.LowLevel.Unsafe;
 using UnityEngine;
 
@@ -12,7 +13,8 @@ namespace WebPSharp.Unity
     {
         /// <summary>
         /// Decodes a WebP into a new RGBA32 texture. Animated WebPs give their first frame.
-        /// Throws <see cref="WebPException"/> if the data isn't a readable WebP.
+        /// Throws <see cref="WebPDecodeException"/> if the data isn't a readable WebP (catch <see cref="WebPException"/>
+        /// for every WebPSharp error), and <see cref="ArgumentNullException"/> for null data.
         /// </summary>
         /// <param name="mipChain">Generate mipmaps.</param>
         /// <param name="linear">Linear (not sRGB) colour data.</param>
@@ -47,7 +49,7 @@ namespace WebPSharp.Unity
         /// <summary>
         /// The thread-safe half of loading: decodes (scaled so the long edge is at most <paramref name="maxSize"/>
         /// if it's above 0) to RGBA32 rows in Unity's bottom-up order. Pass the result to <see cref="CreateTexture"/>
-        /// on the main thread. Throws <see cref="WebPException"/> if the data isn't a readable WebP.
+        /// on the main thread. Throws <see cref="WebPDecodeException"/> if the data isn't a readable WebP.
         /// </summary>
         /// <example>
         /// Decoding off the main thread, uploading on it:
@@ -80,7 +82,8 @@ namespace WebPSharp.Unity
         /// the file stores its rows - not Unity's bottom-up ones). Only the rows the window needs are decoded. Lossy
         /// images snap x and y down to even values, as libwebp does. If <paramref name="maxSize"/> is above 0 the
         /// window is then scaled so its long edge is at most that. Animated WebPs crop their first frame.
-        /// Throws <see cref="WebPException"/> (InvalidParam) if the window isn't inside the image.
+        /// Throws <see cref="ArgumentOutOfRangeException"/> if the window isn't inside the image, and
+        /// <see cref="WebPDecodeException"/> if the data isn't a readable WebP.
         /// </summary>
         public static Texture2D LoadCropped(byte[] data, int x, int y, int width, int height, int maxSize = 0,
                                             bool mipChain = false, bool linear = false, bool markNonReadable = false)
@@ -191,29 +194,42 @@ namespace WebPSharp.Unity
         /// As <see cref="EncodeToWebP(Texture2D, WebPEncoderOptions)"/>, adding an ICC profile, EXIF and/or XMP
         /// (as cwebp -metadata). Null options means the defaults (lossy, quality 75); null metadata adds none.
         /// </summary>
-        public static byte[] EncodeToWebP(this Texture2D texture, WebPEncoderOptions options, WebPMetadata metadata)
+        /// <param name="progress">
+        /// Told the percent done (0-100) as libwebp reports it, synchronously on the calling thread - which is the
+        /// main thread here, so the screen won't redraw until the encode is done. For a progress bar, copy the pixels
+        /// (texture.GetPixelData) and call <see cref="WebPEncoder.Encode(ReadOnlySpan{byte}, int, int, WebPPixelFormat, WebPEncoderOptions, WebPMetadata, int, bool, IProgress{int}, CancellationToken)"/>
+        /// on a worker thread with a <see cref="Progress{T}"/> made on the main thread.
+        /// </param>
+        /// <param name="cancellationToken">Stops the encode and throws <see cref="OperationCanceledException"/>.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="texture"/> is null.</exception>
+        /// <exception cref="ArgumentException"><paramref name="options"/> are invalid.</exception>
+        /// <exception cref="WebPEncodeException">The texture is wider or taller than 16383, or the encode failed.</exception>
+        /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+        public static byte[] EncodeToWebP(this Texture2D texture, WebPEncoderOptions options, WebPMetadata metadata,
+                                          IProgress<int> progress = null, CancellationToken cancellationToken = default)
         {
             if (texture == null) throw new ArgumentNullException(nameof(texture));
+            int w = texture.width, h = texture.height;
             if (texture.format == TextureFormat.RGBA32)
             {
-                return WebPEncoder.Encode(PixelSpan(texture), texture.width, texture.height, WebPPixelFormat.Rgba32, options, metadata, 0, flipVertically: true);
+                return WebPEncoder.Encode(PixelSpan(texture), w, h, WebPPixelFormat.Rgba32, options, metadata, 0, true, progress, cancellationToken);
             }
             if (texture.format == TextureFormat.BGRA32)
             {
-                return WebPEncoder.Encode(PixelSpan(texture), texture.width, texture.height, WebPPixelFormat.Bgra32, options, metadata, 0, flipVertically: true);
+                return WebPEncoder.Encode(PixelSpan(texture), w, h, WebPPixelFormat.Bgra32, options, metadata, 0, true, progress, cancellationToken);
             }
             if (texture.format == TextureFormat.RGB24)
             {
-                return WebPEncoder.Encode(PixelSpan(texture), texture.width, texture.height, WebPPixelFormat.Rgb24, options, metadata, 0, flipVertically: true);
+                return WebPEncoder.Encode(PixelSpan(texture), w, h, WebPPixelFormat.Rgb24, options, metadata, 0, true, progress, cancellationToken);
             }
             // Any other readable format: let Unity convert to Color32 (R, G, B, A bytes).
             Color32[] pixels = texture.GetPixels32();
             ReadOnlySpan<byte> bytes = System.Runtime.InteropServices.MemoryMarshal.AsBytes(pixels.AsSpan());
-            return WebPEncoder.Encode(bytes, texture.width, texture.height, WebPPixelFormat.Rgba32, options, metadata, 0, flipVertically: true);
+            return WebPEncoder.Encode(bytes, w, h, WebPPixelFormat.Rgba32, options, metadata, 0, true, progress, cancellationToken);
         }
 
         /// <summary>
-        /// Adds a readable texture as the next frame of an animation (<see cref="WebPAnimationEncoder.AddFrame"/>),
+        /// Adds a readable texture as the next frame of an animation (<see cref="WebPAnimationEncoder.AddFrame(ReadOnlySpan{byte}, WebPPixelFormat, int, WebPEncoderOptions, int, bool, CancellationToken)"/>),
         /// shown from <paramref name="timestampMs"/>. The texture must be the encoder's canvas size. Null options
         /// means lossless (libwebp's default for animations); pass e.g. <c>new WebPEncoderOptions { Quality = 75 }</c>
         /// for lossy. The pixels are read on the calling thread.
@@ -223,8 +239,10 @@ namespace WebPSharp.Unity
         /// enc.AddFrame(frame1, 100);
         /// File.WriteAllBytes(path, enc.Assemble(200));
         /// </code>
+        /// Throws as <see cref="WebPAnimationEncoder"/>'s AddFrame; a cancelled or failed call leaves the animation as it was.
         /// </summary>
-        public static void AddFrame(this WebPAnimationEncoder encoder, Texture2D texture, int timestampMs, WebPEncoderOptions options = null)
+        public static void AddFrame(this WebPAnimationEncoder encoder, Texture2D texture, int timestampMs, WebPEncoderOptions options = null,
+                                    CancellationToken cancellationToken = default)
         {
             if (encoder == null) throw new ArgumentNullException(nameof(encoder));
             if (texture == null) throw new ArgumentNullException(nameof(texture));
@@ -232,26 +250,26 @@ namespace WebPSharp.Unity
                 throw new ArgumentException($"The texture is {texture.width}x{texture.height}; the animation is {encoder.CanvasWidth}x{encoder.CanvasHeight}.", nameof(texture));
             if (texture.format == TextureFormat.RGBA32)
             {
-                encoder.AddFrame(PixelSpan(texture), WebPPixelFormat.Rgba32, timestampMs, options, 0, flipVertically: true);
+                encoder.AddFrame(PixelSpan(texture), WebPPixelFormat.Rgba32, timestampMs, options, 0, true, cancellationToken);
             }
             else if (texture.format == TextureFormat.BGRA32)
             {
-                encoder.AddFrame(PixelSpan(texture), WebPPixelFormat.Bgra32, timestampMs, options, 0, flipVertically: true);
+                encoder.AddFrame(PixelSpan(texture), WebPPixelFormat.Bgra32, timestampMs, options, 0, true, cancellationToken);
             }
             else if (texture.format == TextureFormat.ARGB32)
             {
-                encoder.AddFrame(PixelSpan(texture), WebPPixelFormat.Argb32, timestampMs, options, 0, flipVertically: true);
+                encoder.AddFrame(PixelSpan(texture), WebPPixelFormat.Argb32, timestampMs, options, 0, true, cancellationToken);
             }
             else if (texture.format == TextureFormat.RGB24)
             {
-                encoder.AddFrame(PixelSpan(texture), WebPPixelFormat.Rgb24, timestampMs, options, 0, flipVertically: true);
+                encoder.AddFrame(PixelSpan(texture), WebPPixelFormat.Rgb24, timestampMs, options, 0, true, cancellationToken);
             }
             else
             {
                 // Any other readable format: let Unity convert to Color32 (R, G, B, A bytes).
                 Color32[] pixels = texture.GetPixels32();
                 ReadOnlySpan<byte> bytes = System.Runtime.InteropServices.MemoryMarshal.AsBytes(pixels.AsSpan());
-                encoder.AddFrame(bytes, WebPPixelFormat.Rgba32, timestampMs, options, 0, flipVertically: true);
+                encoder.AddFrame(bytes, WebPPixelFormat.Rgba32, timestampMs, options, 0, true, cancellationToken);
             }
         }
 

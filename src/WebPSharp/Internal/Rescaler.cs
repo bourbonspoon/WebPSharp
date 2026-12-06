@@ -86,7 +86,7 @@ namespace WebPSharp.Internal
         public WebPRescaler(int srcWidth, int srcHeight, int dstWidth, int dstHeight, int numChannels)
         {
             long elements = (long)dstWidth * numChannels;
-            if (elements > int.MaxValue / 8) throw new WebPException(WebPStatus.OutOfMemory, "Scaled image too large.");
+            if (elements > int.MaxValue / 8) throw new WebPDecodeException(WebPStatus.OutOfMemory, "Scaled image too large.");
             int xAdd = srcWidth, xSub = dstWidth;
             int yAdd = srcHeight, ySub = dstHeight;
             XExpand = srcWidth < dstWidth;

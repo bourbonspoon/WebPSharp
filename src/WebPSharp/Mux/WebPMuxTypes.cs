@@ -19,9 +19,14 @@ namespace WebPSharp
         NotEnoughData = -4,
     }
 
-    /// <summary>Thrown when a mux operation fails: the <see cref="Error"/> says why.</summary>
-    public sealed class WebPMuxException : Exception
+    /// <summary>
+    /// Thrown when a WebP container can't be parsed or written: the <see cref="Error"/> says why. BadData and
+    /// NotEnoughData mean the input isn't a valid WebP file (or image bitstream); InvalidArgument from
+    /// <see cref="WebPMux.Assemble"/> means the mux's contents wouldn't make a valid file.
+    /// </summary>
+    public sealed class WebPMuxException : WebPException
     {
+        /// <summary>Why the operation failed (libwebp's WebPMuxError).</summary>
         public WebPMuxError Error { get; }
 
         public WebPMuxException(WebPMuxError error, string? message = null)

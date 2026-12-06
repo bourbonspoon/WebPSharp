@@ -115,8 +115,8 @@ namespace WebPSharp.Tests
         public void RejectsNegativeScale()
         {
             byte[] data = File.ReadAllBytes(TestData.PathOf("conformance/test.webp"));
-            var e = Assert.Throws<WebPException>(() => WebPDecoder.Decode(data, WebPPixelFormat.Rgba32, new WebPDecodeOptions { ScaledWidth = -1 }));
-            Assert.Equal(WebPStatus.InvalidParam, e.Status);
+            var e = Assert.Throws<ArgumentOutOfRangeException>(() => WebPDecoder.Decode(data, WebPPixelFormat.Rgba32, new WebPDecodeOptions { ScaledWidth = -1 }));
+            Assert.Equal("options", e.ParamName);
         }
 
         [Fact]

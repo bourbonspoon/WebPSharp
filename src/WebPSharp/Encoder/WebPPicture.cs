@@ -2,10 +2,12 @@
 // Copyright (c) 2026 Tim Gunn and the WebPSharp contributors.
 // Portions Copyright (c) 2011 Google Inc. BSD-3-Clause: see LICENSE.
 //
-// Ported from libwebp src/webp/encode.h (WebPPicture, WebPMemoryWriter) and the ARGB import of
-// src/enc/picture_csp_enc.c (Import with use_argb = 1).
+// Ported from libwebp src/webp/encode.h (WebPPicture, WebPMemoryWriter, WebPProgressHook), the ARGB import of
+// src/enc/picture_csp_enc.c (Import with use_argb = 1) and src/enc/webp_enc.c (WebPReportProgress).
 
 using System;
+using System.Runtime.CompilerServices;
+using System.Threading;
 
 namespace WebPSharp.Encoder
 {
@@ -34,6 +36,63 @@ namespace WebPSharp.Encoder
         {
             if (ErrorCode == WebPEncodeError.Ok) ErrorCode = error; // keep the first error, as libwebp
             return false;
+        }
+
+        // ---------------------------------------------------------------- progress_hook
+
+        /// <summary>
+        /// libwebp's progress_hook + user_data. The hook reports the percent to Progress (if any) and asks to abort
+        /// when CancellationToken is cancelled. libwebp's "progress_hook != NULL" is <see cref="HasProgressHook"/>.
+        /// </summary>
+        public IProgress<int>? Progress;
+        public CancellationToken CancellationToken;
+
+        public bool HasProgressHook => Progress != null || CancellationToken.CanBeCanceled;
+
+        bool ProgressHook(int percent)
+        {
+            Progress?.Report(percent);
+            return !CancellationToken.IsCancellationRequested;
+        }
+
+        /// <summary>WebPReportProgress: calls the hook when the percent changes; false (UserAbort set) if it asks to abort.</summary>
+        public bool ReportProgress(int percent, ref int percentStore)
+        {
+            if (percent != percentStore)
+            {
+                percentStore = percent;
+                if (HasProgressHook && !ProgressHook(percent))
+                {
+                    return SetError(WebPEncodeError.UserAbort);  // user abort requested
+                }
+            }
+            return true;  // ok
+        }
+
+        /// <summary>ReportProgress for the lossless encoder, which unwinds by exception: throws on abort.</summary>
+        public void ReportProgressOrAbort(int percent, ref int percentStore)
+        {
+            if (!ReportProgress(percent, ref percentStore)) throw new WebPEncodeException(WebPEncodeError.UserAbort);
+        }
+
+        /// <summary>
+        /// Not in libwebp: a cancellation check between its progress points, where they are far apart (no report, so
+        /// the hook sees exactly libwebp's calls). Throws on abort, for the lossless encoder.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void ThrowIfCancelled()
+        {
+            if (CancellationToken.IsCancellationRequested) Abort();
+        }
+
+        /// <summary>As <see cref="ThrowIfCancelled"/>, for the lossy encoder: false (UserAbort set) on abort.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool KeepGoing() => !CancellationToken.IsCancellationRequested || SetError(WebPEncodeError.UserAbort);
+
+        void Abort()
+        {
+            SetError(WebPEncodeError.UserAbort);
+            throw new WebPEncodeException(WebPEncodeError.UserAbort);
         }
 
         /// <summary>Imports caller pixels as ARGB (WebPPictureImportRGBA/BGRA/RGB/BGR with use_argb = 1).</summary>
@@ -66,6 +125,53 @@ namespace WebPSharp.Encoder
                 }
             }
             return pic;
+        }
+    }
+
+    /// <summary>
+    /// WebPReportProgress(pic, start + range * done / total, &amp;percent) made after every step of a loop, as libwebp's
+    /// lossless encoder does per pixel or per tile, without a division per step: the percent is only worked out when
+    /// it can have changed, so the hook gets exactly libwebp's calls. Does nothing without a hook.
+    /// WebPSharp: the cancellation token is also checked every 1/64 of the loop, as a small range (or 0) can leave a
+    /// long loop without a report - and so without a chance to stop.
+    /// </summary>
+    internal struct ProgressSpan
+    {
+        readonly WebPPicture _pic;
+        readonly int _start, _range;
+        readonly long _total;
+        readonly long _checkStep;  // steps between token checks; long.MaxValue for none
+        long _next;  // the first 'done' at which the percent can differ from the last one worked out, or the next check
+
+        public ProgressSpan(WebPPicture pic, int start, int range, long total)
+        {
+            _pic = pic;
+            _start = start;
+            _range = range;
+            _total = total;
+            _checkStep = pic.CancellationToken.CanBeCanceled ? Math.Max(1, total / 64) : long.MaxValue;
+            _next = pic.HasProgressHook && total > 0 ? 0 : long.MaxValue;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool Report(long done, ref int percent) => done < _next || ReportSlow(done, ref percent);
+
+        bool ReportSlow(long done, ref int percent)
+        {
+            long q = _range * done / _total;
+            if (!_pic.ReportProgress(_start + (int)q, ref percent)) return false;  // the hook: only if the percent changed
+            if (!_pic.KeepGoing()) return false;
+            // range * done / total reaches q + 1 at done = ceil((q + 1) * total / range).
+            long nextReport = _range <= 0 ? long.MaxValue : ((q + 1) * _total + _range - 1) / _range;
+            _next = _checkStep == long.MaxValue ? nextReport : Math.Min(nextReport, done + _checkStep);
+            return true;
+        }
+
+        /// <summary>Report for the lossless encoder: throws on abort.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void ReportOrAbort(long done, ref int percent)
+        {
+            if (done >= _next && !ReportSlow(done, ref percent)) throw new WebPEncodeException(WebPEncodeError.UserAbort);
         }
     }
 

@@ -8,7 +8,11 @@ using System;
 
 namespace WebPSharp
 {
-    /// <summary>Why an encode failed (libwebp's WebPEncodingError).</summary>
+    /// <summary>
+    /// Why an encode failed (libwebp's WebPEncodingError): <see cref="WebPEncodeException.Error"/>. InvalidConfiguration
+    /// and UserAbort are kept for parity but not thrown: invalid options throw <see cref="ArgumentException"/>, and a
+    /// cancelled encode throws <see cref="OperationCanceledException"/>.
+    /// </summary>
     public enum WebPEncodeError
     {
         Ok = 0,
@@ -25,8 +29,9 @@ namespace WebPSharp
     }
 
     /// <summary>Thrown when an image can't be encoded: the <see cref="Error"/> says why.</summary>
-    public sealed class WebPEncodeException : Exception
+    public sealed class WebPEncodeException : WebPException
     {
+        /// <summary>Why the encode failed (libwebp's WebPEncodingError).</summary>
         public WebPEncodeError Error { get; }
 
         public WebPEncodeException(WebPEncodeError error, string? message = null)

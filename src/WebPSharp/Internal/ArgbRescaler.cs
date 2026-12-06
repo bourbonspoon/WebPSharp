@@ -46,7 +46,7 @@ namespace WebPSharp.Internal
                 for (int n = 0; n < neededLines; n++) MultARGBRow(rows, rowIn + n * stride, width, false);
                 ReadOnlySpan<byte> bytes = MemoryMarshal.AsBytes(new ReadOnlySpan<uint>(rows, rowIn, neededLines == 0 ? 0 : (neededLines - 1) * stride + width));
                 int linesImported = _rescaler.Import(neededLines, bytes, stride * 4);
-                if (linesImported != neededLines) throw new WebPException(WebPStatus.BitstreamError, "Rescaler out of step.");
+                if (linesImported != neededLines) throw new WebPDecodeException(WebPStatus.BitstreamError, "Rescaler out of step.");
                 numLinesIn += linesImported;
                 Export();
             }

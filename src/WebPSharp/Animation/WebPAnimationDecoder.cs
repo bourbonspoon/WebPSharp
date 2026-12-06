@@ -49,9 +49,19 @@ namespace WebPSharp
 
         public bool HasMoreFrames => _nextFrame <= FrameCount;
 
+        /// <summary>
+        /// Parses an animated (or still) WebP, ready for <see cref="DecodeNextFrame"/>. <paramref name="format"/> is
+        /// <see cref="WebPPixelFormat.Rgba32"/> or <see cref="WebPPixelFormat.Bgra32"/>. The data is not copied: don't
+        /// change it while decoding.
+        /// </summary>
+        /// <exception cref="ArgumentNullException"><paramref name="data"/> is null.</exception>
+        /// <exception cref="ArgumentException"><paramref name="format"/> isn't Rgba32 or Bgra32.</exception>
+        /// <exception cref="WebPDecodeException">The data isn't a readable WebP, or the canvas is too big for one array.</exception>
         public WebPAnimationDecoder(byte[] data, WebPPixelFormat format = WebPPixelFormat.Rgba32, bool premultiplyAlpha = false)
             : this(data, 0, data?.Length ?? 0, format, premultiplyAlpha) { }
 
+        /// <inheritdoc cref="WebPAnimationDecoder(byte[], WebPPixelFormat, bool)"/>
+        /// <exception cref="ArgumentOutOfRangeException"><paramref name="offset"/>/<paramref name="count"/> are outside <paramref name="data"/>.</exception>
         public WebPAnimationDecoder(byte[] data, int offset, int count, WebPPixelFormat format = WebPPixelFormat.Rgba32, bool premultiplyAlpha = false)
         {
             if (data == null) throw new ArgumentNullException(nameof(data));
@@ -62,7 +72,7 @@ namespace WebPSharp
 
             // WebPGetFeatures first, as libwebp does: rejects what the still decoder would.
             WebPStatus status = Container.ParseHeaders(data, offset, count, true, out _);
-            if (status != WebPStatus.Ok) throw new WebPException(status);
+            if (status != WebPStatus.Ok) throw new WebPDecodeException(status);
 
             _demux = Demuxer.Parse(data, offset, count);
             Format = format;
@@ -74,7 +84,7 @@ namespace WebPSharp
             BackgroundColor = _demux.BackgroundColor;
             FrameCount = _demux.Frames.Count;
             long size = (long)CanvasWidth * CanvasHeight * 4;
-            if (size > int.MaxValue) throw new WebPException(WebPStatus.OutOfMemory, "Canvas too large.");
+            if (size > int.MaxValue) throw new WebPDecodeException(WebPStatus.OutOfMemory, "Canvas too large.");
             _currFrame = new byte[size];
             _prevFrameDisposed = new byte[size];
             Reset();
@@ -90,6 +100,7 @@ namespace WebPSharp
         }
 
         /// <summary>Decodes the next frame onto <see cref="Canvas"/>. Returns false when there are no more frames.</summary>
+        /// <exception cref="WebPDecodeException">The frame's data is corrupt. The canvas may then be partly drawn; <see cref="Reset"/> starts again.</exception>
         public bool DecodeNextFrame()
         {
             if (!HasMoreFrames) return false;
@@ -161,6 +172,7 @@ namespace WebPSharp
         }
 
         /// <summary>Copies <see cref="Canvas"/> into <paramref name="destination"/>, bottom row first if <paramref name="flipVertically"/> (for Unity textures).</summary>
+        /// <exception cref="ArgumentException"><paramref name="destination"/> is smaller than the canvas.</exception>
         public void CopyCanvasTo(Span<byte> destination, bool flipVertically = false)
         {
             int stride = CanvasWidth * 4;
@@ -174,8 +186,8 @@ namespace WebPSharp
         {
             byte[] data = _demux.Data;
             WebPStatus status = Container.ParseHeaders(data, iter.PayloadOffset, iter.PayloadSize, false, out WebPHeaders h);
-            if (status != WebPStatus.Ok) throw new WebPException(status);
-            if (h.Width != iter.Width || h.Height != iter.Height) throw new WebPException(WebPStatus.BitstreamError);
+            if (status != WebPStatus.Ok) throw new WebPDecodeException(status);
+            if (h.Width != iter.Width || h.Height != iter.Height) throw new WebPDecodeException(WebPStatus.BitstreamError);
             long outOffset = (long)iter.YOffset * stride + (long)iter.XOffset * 4;
             fixed (byte* canvas = _currFrame)
             {

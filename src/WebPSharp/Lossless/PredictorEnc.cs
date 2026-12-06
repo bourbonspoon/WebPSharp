@@ -6,6 +6,7 @@
 
 using System;
 using System.Runtime.CompilerServices;
+using WebPSharp.Encoder;
 
 namespace WebPSharp.Lossless
 {
@@ -441,8 +442,10 @@ namespace WebPSharp.Lossless
 
         static int GetBestPredictorsAndSubSampling(int width, int height, int minBits, int maxBits, uint[] scratch, byte[] maxDiffs, uint[] argb,
                                                    int maxQuantization, bool exact, bool usedSubtractGreen, int minMode, uint diffMask,
-                                                   uint[] modesRaw, int[] modesOff, out int bestModeOff)
+                                                   uint[] modesRaw, int[] modesOff, out int bestModeOff,
+                                                   WebPPicture pic, int percentRange, ref int percent)
         {
+            int percentStart = percent;
             int tilesPerRow = LosslessEncDsp.SubSampleSize(width, minBits);
             int tilesPerCol = LosslessEncDsp.SubSampleSize(height, minBits);
             int maxSubsamplingIndex = maxBits - minBits;
@@ -459,6 +462,7 @@ namespace WebPSharp.Lossless
 
             while (tileY < tilesPerCol)
             {
+                pic.ThrowIfCancelled();  // WebPSharp: libwebp reports progress only per row of the biggest tiles
                 ComputeResidualsForTile(width, height, tileX, tileY, minBits, updateUpToIndex, allArgb, scratch, maxDiffs, argb, residuals,
                                         maxQuantization, exact, usedSubtractGreen, minMode, diffMask);
                 subsamplingIndex = 0;
@@ -548,6 +552,8 @@ namespace WebPSharp.Lossless
                 }
                 tileX = maxTileX * maxTileSize + localTileX;
                 tileY = maxTileY * maxTileSize + localTileY;
+
+                if (tileX == 0) pic.ReportProgressOrAbort(percentStart + percentRange * tileY / tilesPerCol, ref percent);
             }
 
             long bestCost = long.MaxValue;
@@ -577,8 +583,10 @@ namespace WebPSharp.Lossless
         /// scratch holds at least 2 * (width + 1) pixels; maxDiffs at least 2 * width bytes. Returns the best bits.
         /// </summary>
         public static int ResidualImage(int width, int height, int minBits, int maxBits, bool lowEffort, uint[] argb, uint[] scratch,
-                                        byte[] maxDiffs, uint[] image, int nearLosslessQuality, bool exact, bool usedSubtractGreen)
+                                        byte[] maxDiffs, uint[] image, int nearLosslessQuality, bool exact, bool usedSubtractGreen,
+                                        WebPPicture pic, int percentRange, ref int percent)
         {
+            int percentStart = percent;
             int maxQuantization = 1 << LosslessEncDsp.NearLosslessBits(nearLosslessQuality);
             int bestBits;
             if (lowEffort)
@@ -604,11 +612,13 @@ namespace WebPSharp.Lossless
                 for (int bits = minBits + 1; bits <= maxBits; ++bits)
                     modesOff[bits - minBits] = modesOff[bits - 1 - minBits] + numPixels[bits - 1];
                 bestBits = GetBestPredictorsAndSubSampling(width, height, minBits, maxBits, scratch, maxDiffs, argb, maxQuantization, exact,
-                                                           usedSubtractGreen, minMode, diffMask, modesRaw, modesOff, out int bestModeOff);
+                                                           usedSubtractGreen, minMode, diffMask, modesRaw, modesOff, out int bestModeOff,
+                                                           pic, percentRange, ref percent);
                 Array.Copy(modesRaw, bestModeOff, image, 0,
                            LosslessEncDsp.SubSampleSize(width, bestBits) * LosslessEncDsp.SubSampleSize(height, bestBits));
             }
             CopyImageWithPrediction(width, height, bestBits, image, scratch, maxDiffs, argb, lowEffort, maxQuantization, exact, usedSubtractGreen);
+            pic.ReportProgressOrAbort(percentStart + percentRange, ref percent);
             return bestBits;
         }
 
@@ -749,9 +759,11 @@ namespace WebPSharp.Lossless
             }
         }
 
-        /// <summary>VP8LColorSpaceTransform: returns the best bits.</summary>
-        public static int ColorSpaceTransform(int width, int height, int bits, int quality, uint[] argb, uint[] image)
+        /// <summary>VP8LColorSpaceTransform: returns the best bits. pic and percent are for progress.</summary>
+        public static int ColorSpaceTransform(int width, int height, int bits, int quality, uint[] argb, uint[] image,
+                                              WebPPicture pic, int percentRange, ref int percent)
         {
+            int percentStart = percent;
             int maxTileSize = 1 << bits;
             int tileXsize = LosslessEncDsp.SubSampleSize(width, bits);
             int tileYsize = LosslessEncDsp.SubSampleSize(height, bits);
@@ -764,6 +776,7 @@ namespace WebPSharp.Lossless
             {
                 for (int tileX = 0; tileX < tileXsize; ++tileX)
                 {
+                    pic.ThrowIfCancelled();  // WebPSharp: libwebp reports progress only per row of tiles
                     int tileXOffset = tileX * maxTileSize;
                     int tileYOffset = tileY * maxTileSize;
                     int allXMax = GetMin(tileXOffset + maxTileSize, width);
@@ -789,6 +802,7 @@ namespace WebPSharp.Lossless
                         }
                     }
                 }
+                pic.ReportProgressOrAbort(percentStart + percentRange * tileY / tileYsize, ref percent);
             }
             return OptimizeSampling(image, 0, width, height, bits, MaxTransformBits);
         }

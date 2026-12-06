@@ -6,6 +6,7 @@
 
 using System;
 using System.Runtime.CompilerServices;
+using WebPSharp.Encoder;
 
 namespace WebPSharp.Lossless
 {
@@ -229,12 +230,15 @@ namespace WebPSharp.Lossless
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         static int MaxFindCopyLength(int len) => len < MaxLength ? len : MaxLength;
 
-        /// <summary>VP8LHashChainFill: pre-computes the best matches for argb.</summary>
-        public static void HashChainFill(VP8LHashChain p, int quality, uint[] argb, int xsize, int ysize, bool lowEffort)
+        /// <summary>VP8LHashChainFill: pre-computes the best matches for argb. pic and percent are for progress.</summary>
+        public static void HashChainFill(VP8LHashChain p, int quality, uint[] argb, int xsize, int ysize, bool lowEffort,
+                                         WebPPicture pic, int percentRange, ref int percent)
         {
             int size = xsize * ysize;
             int iterMax = GetMaxItersForQuality(quality);
             uint windowSize = (uint)GetWindowSizeForHashChain(quality, xsize);
+            int remainingPercent = percentRange;
+            int percentStart = percent;
             uint[] chain = p.OffsetLength; // used as an int32 chain first
             int pos;
 
@@ -243,6 +247,10 @@ namespace WebPSharp.Lossless
                 p.OffsetLength[0] = p.OffsetLength[size - 1] = 0;
                 return;
             }
+
+            percentRange = remainingPercent / 2;
+            remainingPercent -= percentRange;
+            var progress = new ProgressSpan(pic, percentStart, percentRange, size - 2);
 
             var hashToFirstIndex = new int[VP8LHashChain.HashSize];
             hashToFirstIndex.AsSpan().Fill(-1);
@@ -279,9 +287,15 @@ namespace WebPSharp.Lossless
                     hashToFirstIndex[hashCode] = pos++;
                     argbComp = argbCompNext;
                 }
+                progress.ReportOrAbort(pos, ref percent);
             }
             // Process the penultimate pixel.
             chain[pos] = (uint)hashToFirstIndex[GetPixPairHash64(argb[pos], argb[pos + 1])];
+
+            percentStart += percentRange;
+            pic.ReportProgressOrAbort(percentStart, ref percent);
+            percentRange = remainingPercent;
+            progress = new ProgressSpan(pic, percentStart, percentRange, size - 2);
 
             uint[] offsetLength = p.OffsetLength;
             offsetLength[0] = offsetLength[size - 1] = 0;
@@ -348,7 +362,9 @@ namespace WebPSharp.Lossless
                         maxBasePosition = basePosition;
                     }
                 }
+                progress.ReportOrAbort(size - 2 - basePosition, ref percent);
             }
+            pic.ReportProgressOrAbort(percentStart + percentRange, ref percent);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -711,7 +727,8 @@ namespace WebPSharp.Lossless
         }
 
         static void GetBackwardReferences(int width, int height, uint[] argb, int quality, int lz77TypesToTry, int cacheBitsMax,
-                                          bool doNoCache, VP8LHashChain hashChain, VP8LBackwardRefs[] refs, out int cacheBitsBest)
+                                          bool doNoCache, VP8LHashChain hashChain, VP8LBackwardRefs[] refs, out int cacheBitsBest,
+                                          WebPPicture pic)
         {
             cacheBitsBest = 0;
             Span<int> lz77TypesBest = stackalloc int[2];
@@ -726,6 +743,7 @@ namespace WebPSharp.Lossless
             {
                 ulong bitCost = 0;
                 if ((lz77TypesToTry & lz77Type) == 0) continue;
+                pic.ThrowIfCancelled();  // WebPSharp: libwebp reports progress only at the end
                 switch (lz77Type)
                 {
                     case kLZ77RLE:
@@ -746,6 +764,7 @@ namespace WebPSharp.Lossless
                     if (i == 1 && !doNoCache) continue;
                     if (i == 0)
                     {
+                        pic.ThrowIfCancelled();
                         cacheBits = CalculateBestCacheSize(argb, quality, refsTmp, cacheBits);
                         if (cacheBits > 0) BackwardRefsWithLocalCache(argb, cacheBits, refsTmp);
                     }
@@ -776,6 +795,7 @@ namespace WebPSharp.Lossless
                 if (i == 1 && !doNoCache) continue;
                 if ((lz77TypesBest[i] == kLZ77Standard || lz77TypesBest[i] == kLZ77Box) && quality >= 25)
                 {
+                    pic.ThrowIfCancelled();
                     VP8LHashChain hashChainTmp = lz77TypesBest[i] == kLZ77Standard ? hashChain : hashChainBox!;
                     int cacheBits = i == 1 ? 0 : cacheBitsBest;
                     BackwardReferencesCost.TraceBackwards(width, height, argb, cacheBits, hashChainTmp, refs[i], refsTmp);
@@ -794,7 +814,8 @@ namespace WebPSharp.Lossless
 
         /// <summary>VP8LGetBackwardReferences.</summary>
         public static void GetBackwardReferences(int width, int height, uint[] argb, int quality, bool lowEffort, int lz77TypesToTry,
-                                                 int cacheBitsMax, bool doNoCache, VP8LHashChain hashChain, VP8LBackwardRefs[] refs, out int cacheBitsBest)
+                                                 int cacheBitsMax, bool doNoCache, VP8LHashChain hashChain, VP8LBackwardRefs[] refs, out int cacheBitsBest,
+                                                 WebPPicture pic, int percentRange, ref int percent)
         {
             if (lowEffort)
             {
@@ -804,8 +825,9 @@ namespace WebPSharp.Lossless
             }
             else
             {
-                GetBackwardReferences(width, height, argb, quality, lz77TypesToTry, cacheBitsMax, doNoCache, hashChain, refs, out cacheBitsBest);
+                GetBackwardReferences(width, height, argb, quality, lz77TypesToTry, cacheBitsMax, doNoCache, hashChain, refs, out cacheBitsBest, pic);
             }
+            pic.ReportProgressOrAbort(percent + percentRange, ref percent);
         }
     }
 }

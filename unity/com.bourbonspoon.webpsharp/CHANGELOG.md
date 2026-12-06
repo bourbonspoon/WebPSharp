@@ -1,5 +1,49 @@
 # Changelog
 
+## Unreleased
+
+### Breaking: one exception hierarchy
+
+- `WebPException` is now the abstract base of every WebPSharp exception. Decode errors throw the new
+  `WebPDecodeException`, which has the `Status`; `WebPEncodeException` and `WebPMuxException` derive from
+  `WebPException` too.
+- The rule: bad data or a failed encode throws a `WebPException` subclass; bad arguments throw `ArgumentException`
+  (or `ArgumentNullException`/`ArgumentOutOfRangeException`), misuse `InvalidOperationException`.
+  - Decoding: a crop window outside the image, or a negative scaled size, throws `ArgumentOutOfRangeException`
+    (was `WebPException` with `InvalidParam`).
+  - Encoding: invalid options throw `ArgumentException`, a width or height of 0 or less
+    `ArgumentOutOfRangeException` (were `WebPEncodeException` with `InvalidConfiguration`/`BadDimension`); an image
+    over 16383 is still `WebPEncodeException` (`BadDimension`).
+  - Animation encoding: invalid frame options throw `ArgumentException`, a decreasing timestamp (or one 2^24 ms or
+    more after the last) `ArgumentOutOfRangeException`, adding after `Assemble` `InvalidOperationException` (were
+    `WebPEncodeException` with `InvalidConfiguration`). `Assemble` with the end timestamp it already has returns the
+    file again.
+  - `WebPMux`: argument checks (an image chunk's fourcc in `GetChunk`/`SetChunk`/`DeleteChunk`, data too big for a
+    chunk, a frame's Id/offsets/duration/dispose, loop count, canvas size, `GetFrame` past the last frame) throw
+    `ArgumentException`/`ArgumentOutOfRangeException`; pushing a frame onto a still image throws
+    `InvalidOperationException`; an unreadable bitstream is `WebPMuxException` with `BadData` (was
+    `InvalidArgument`). `Create` and `Assemble` still throw `WebPMuxException`.
+- Migration: `catch (WebPException e) { ... e.Status ... }` becomes `catch (WebPDecodeException e)`;
+  `WebPException.Status` is now `WebPDecodeException.Status`. A plain `catch (WebPException)` now catches every
+  WebPSharp error (decode, encode and mux). Code that caught `WebPEncodeException` or `WebPMuxException` for an
+  invalid argument should catch `ArgumentException` (better: not pass it).
+
+### Added
+
+- Progress and cancellation for encoding (libwebp's progress hook): `IProgress<int> progress` and
+  `CancellationToken cancellationToken` on `WebPEncoder.Encode`/`EncodeLossless`; a `CancellationToken` on
+  `WebPAnimationEncoder.AddFrame` and `Assemble`. The percentages are libwebp's, value for value (`cwebp -progress`).
+  Cancelling throws `OperationCanceledException`; a cancelled `AddFrame` leaves the animation as it was.
+  Unity: `EncodeToWebP(options, metadata, progress, cancellationToken)`, `AddFrame(texture, ..., cancellationToken)`.
+- `WebPAnimationEncoder.Assemble(endTimestampMs, metadata, cancellationToken)` and `Assemble(cancellationToken)`
+  replace `Assemble(endTimestampMs)`, `Assemble(endTimestampMs, metadata)` and `Assemble()`. Calls compile unchanged,
+  but code built against 0.4.0 needs rebuilding (as for the new optional parameters).
+- `<exception>` docs on every public method.
+
+### Fixed
+
+- `WebPDecoder.TryGetInfo(data, offset, count)` could overflow on huge offset + count and throw; it returns false.
+
 ## 0.4.0
 
 - Animation encoding: `WebPAnimationEncoder` (libwebp's WebPAnimEncoder) with `WebPAnimationEncoderOptions`

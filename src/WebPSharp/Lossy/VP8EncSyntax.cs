@@ -391,6 +391,9 @@ namespace WebPSharp.Lossy
 
         bool VP8EncWrite(WebPWriter w)
         {
+            const int task_percent = 19;
+            int percent_per_part = task_percent / num_parts;
+            int final_percent = percent + task_percent;
             bool ok;
             long vp8_size, pad, riff_size;
 
@@ -440,6 +443,7 @@ namespace WebPSharp.Lossy
                 int size = parts[p].Size;
                 if (size != 0 && ok) w.Write(parts[p].buf, 0, size);
                 parts[p].WipeOut();  // will free the internal buffer.
+                ok = ok && pic.ReportProgress(percent + percent_per_part, ref percent);
             }
 
             // Padding byte
@@ -448,6 +452,7 @@ namespace WebPSharp.Lossy
                 w.Write(new byte[1], 0, 1);
             }
 
+            ok = ok && pic.ReportProgress(final_percent, ref percent);
             if (!ok) pic.SetError(WebPEncodeError.BadWrite);
             return ok;
         }

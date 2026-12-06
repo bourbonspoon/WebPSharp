@@ -11,7 +11,8 @@ namespace WebPSharp
 {
     /// <summary>
     /// Decodes WebP images (lossy, lossless, with or without alpha). Thread-safe: every call is independent.
-    /// Errors throw <see cref="WebPException"/>.
+    /// Data that can't be decoded throws <see cref="WebPDecodeException"/> (a <see cref="WebPException"/>); invalid
+    /// arguments or options throw <see cref="ArgumentException"/> or a subclass.
     /// </summary>
     public static class WebPDecoder
     {
@@ -24,38 +25,48 @@ namespace WebPSharp
         /// <summary>Reads width, height and features from the headers; false if the data isn't a readable WebP.</summary>
         public static bool TryGetInfo(byte[] data, out WebPInfo info) => TryGetInfo(data, 0, data?.Length ?? 0, out info);
 
+        /// <summary>As <see cref="TryGetInfo(byte[], out WebPInfo)"/> for part of an array. Never throws: bad arguments also give false.</summary>
         public static bool TryGetInfo(byte[] data, int offset, int count, out WebPInfo info)
         {
             info = default;
-            if (data == null || offset < 0 || count < 0 || offset + count > data.Length) return false;
+            if (data == null || offset < 0 || count < 0 || offset > data.Length - count) return false; // no int overflow
             if (Container.ParseHeaders(data, offset, count, true, out WebPHeaders h) != WebPStatus.Ok) return false;
             info = new WebPInfo(h.Width, h.Height, h.HasAlpha, h.HasAnimation, h.Compression);
             return true;
         }
 
+        /// <inheritdoc cref="TryGetInfo(byte[], out WebPInfo)"/>
         public static bool TryGetInfo(ReadOnlySpan<byte> data, out WebPInfo info)
         {
             // The headers live in the first few hundred bytes unless there are big metadata chunks first.
             return TryGetInfo(data.ToArray(), out info);
         }
 
-        /// <summary>Reads width, height and features from the headers. Throws if the data isn't a readable WebP.</summary>
+        /// <summary>Reads width, height and features from the headers.</summary>
+        /// <exception cref="ArgumentNullException"><paramref name="data"/> is null.</exception>
+        /// <exception cref="WebPDecodeException">The data isn't a readable WebP.</exception>
         public static WebPInfo GetInfo(byte[] data) => GetInfo(data, 0, data?.Length ?? 0);
 
+        /// <inheritdoc cref="GetInfo(byte[])"/>
+        /// <exception cref="ArgumentOutOfRangeException"><paramref name="offset"/>/<paramref name="count"/> are outside <paramref name="data"/>.</exception>
         public static WebPInfo GetInfo(byte[] data, int offset, int count)
         {
             CheckRange(data, offset, count);
             WebPStatus status = Container.ParseHeaders(data, offset, count, true, out WebPHeaders h);
-            if (status != WebPStatus.Ok) throw new WebPException(status);
+            if (status != WebPStatus.Ok) throw new WebPDecodeException(status);
             return new WebPInfo(h.Width, h.Height, h.HasAlpha, h.HasAnimation, h.Compression);
         }
 
         // ---------------------------------------------------------------- decode to a new buffer
 
         /// <summary>Decodes into a new, tightly packed buffer.</summary>
+        /// <exception cref="ArgumentNullException"><paramref name="data"/> is null.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">offset/count are outside <paramref name="data"/>, or the options' crop or scaled size is invalid (a crop outside the image).</exception>
+        /// <exception cref="WebPDecodeException">The data isn't a readable WebP, or the image is too big for one array.</exception>
         public static WebPImage Decode(byte[] data, WebPPixelFormat format = WebPPixelFormat.Rgba32, WebPDecodeOptions? options = null) =>
             Decode(data, 0, data?.Length ?? 0, format, options);
 
+        /// <inheritdoc cref="Decode(byte[], WebPPixelFormat, WebPDecodeOptions?)"/>
         public static WebPImage Decode(byte[] data, int offset, int count, WebPPixelFormat format = WebPPixelFormat.Rgba32, WebPDecodeOptions? options = null)
         {
             CheckRange(data, offset, count);
@@ -63,7 +74,7 @@ namespace WebPSharp
             OutputSize(h.Width, h.Height, options, out int outWidth, out int outHeight);
             int stride = outWidth * BytesPerPixel(format);
             long size = (long)stride * outHeight;
-            if (size > MaxArrayBytes) throw new WebPException(WebPStatus.OutOfMemory, $"A {outWidth}x{outHeight} image is too large for one array: use DecodeInto with native memory.");
+            if (size > MaxArrayBytes) throw new WebPDecodeException(WebPStatus.OutOfMemory, $"A {outWidth}x{outHeight} image is too large for one array: use DecodeInto with native memory.");
             byte[] pixels = new byte[size];
             unsafe
             {
@@ -76,6 +87,8 @@ namespace WebPSharp
         }
 
         /// <summary>Decodes into a new buffer. Copies <paramref name="data"/> first: pass a byte[] to avoid that.</summary>
+        /// <exception cref="ArgumentOutOfRangeException">The options' crop or scaled size is invalid.</exception>
+        /// <exception cref="WebPDecodeException">The data isn't a readable WebP, or the image is too big for one array.</exception>
         public static WebPImage Decode(ReadOnlySpan<byte> data, WebPPixelFormat format = WebPPixelFormat.Rgba32, WebPDecodeOptions? options = null) =>
             Decode(data.ToArray(), format, options);
 
@@ -86,9 +99,14 @@ namespace WebPSharp
         /// <paramref name="stride"/> is bytes per row; 0 means tightly packed. Returns the image's info (its own size:
         /// when cropping or scaling, the output is <see cref="GetOutputSize"/>).
         /// </summary>
+        /// <exception cref="ArgumentNullException"><paramref name="data"/> is null.</exception>
+        /// <exception cref="ArgumentException"><paramref name="output"/> is too small for the image (or the crop/scaled size) at <paramref name="stride"/>.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">offset/count are outside <paramref name="data"/>, or the options' crop or scaled size is invalid.</exception>
+        /// <exception cref="WebPDecodeException">The data isn't a readable WebP.</exception>
         public static WebPInfo DecodeInto(byte[] data, Span<byte> output, WebPPixelFormat format = WebPPixelFormat.Rgba32, int stride = 0, WebPDecodeOptions? options = null) =>
             DecodeInto(data, 0, data?.Length ?? 0, output, format, stride, options);
 
+        /// <inheritdoc cref="DecodeInto(byte[], Span{byte}, WebPPixelFormat, int, WebPDecodeOptions?)"/>
         public static unsafe WebPInfo DecodeInto(byte[] data, int offset, int count, Span<byte> output, WebPPixelFormat format = WebPPixelFormat.Rgba32, int stride = 0, WebPDecodeOptions? options = null)
         {
             CheckRange(data, offset, count);
@@ -101,6 +119,10 @@ namespace WebPSharp
         }
 
         /// <summary>Decodes into native memory (for example NativeArray.GetUnsafePtr()). <paramref name="outputLength"/> is in bytes.</summary>
+        /// <exception cref="ArgumentNullException"><paramref name="data"/> or <paramref name="output"/> is null.</exception>
+        /// <exception cref="ArgumentException"><paramref name="outputLength"/> is too small for the image at <paramref name="stride"/>.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">The options' crop or scaled size is invalid.</exception>
+        /// <exception cref="WebPDecodeException">The data isn't a readable WebP.</exception>
         public static unsafe WebPInfo DecodeInto(byte[] data, IntPtr output, long outputLength, WebPPixelFormat format = WebPPixelFormat.Rgba32, int stride = 0, WebPDecodeOptions? options = null)
         {
             CheckRange(data, 0, data?.Length ?? 0);
@@ -120,9 +142,9 @@ namespace WebPSharp
 
         /// <summary>
         /// The size a decode with <paramref name="options"/> produces: the image's size, or the crop's, then scaled if
-        /// asked (a 0 ScaledWidth or ScaledHeight keeps the aspect ratio, rounding up, as libwebp). Throws
-        /// <see cref="WebPException"/> (InvalidParam) for a crop outside the image or invalid scaled dimensions.
+        /// asked (a 0 ScaledWidth or ScaledHeight keeps the aspect ratio, rounding up, as libwebp).
         /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">The crop is outside the image, or the scaled size is invalid.</exception>
         public static void GetOutputSize(WebPInfo info, WebPDecodeOptions? options, out int width, out int height) =>
             OutputSize(info.Width, info.Height, options, out width, out height);
 
@@ -130,6 +152,7 @@ namespace WebPSharp
         /// ScaledWidth/ScaledHeight that fit the image inside maxSize x maxSize, keeping the aspect ratio and never
         /// enlarging: both 0 (no scaling) if it already fits. For <see cref="WebPDecodeOptions"/>.
         /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxSize"/> isn't positive.</exception>
         public static void FitWithin(WebPInfo info, int maxSize, out int scaledWidth, out int scaledHeight) =>
             FitWithin(info.Width, info.Height, maxSize, out scaledWidth, out scaledHeight);
 
@@ -137,6 +160,7 @@ namespace WebPSharp
         /// As <see cref="FitWithin(WebPInfo, int, out int, out int)"/>, for a decode with <paramref name="options"/>'
         /// crop: the cropped part is what has to fit (scaling applies after cropping).
         /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxSize"/> isn't positive, or the crop is outside the image.</exception>
         public static void FitWithin(WebPInfo info, WebPDecodeOptions? options, int maxSize, out int scaledWidth, out int scaledHeight)
         {
             int w = info.Width, h = info.Height;
@@ -185,7 +209,7 @@ namespace WebPSharp
             if (!IsScaling(options)) return;
             int w = options!.ScaledWidth, h = options.ScaledHeight;
             if (!WebPRescaler.GetScaledDimensions(width, height, ref w, ref h))
-                throw new WebPException(WebPStatus.InvalidParam, "Invalid ScaledWidth/ScaledHeight.");
+                throw new ArgumentOutOfRangeException("options", "Invalid ScaledWidth/ScaledHeight.");
             outWidth = w;
             outHeight = h;
         }
@@ -202,7 +226,7 @@ namespace WebPSharp
         static WebPHeaders ParseForDecode(byte[] data, int offset, int count)
         {
             WebPStatus status = Container.ParseHeaders(data, offset, count, false, out WebPHeaders h);
-            if (status != WebPStatus.Ok) throw new WebPException(status);
+            if (status != WebPStatus.Ok) throw new WebPDecodeException(status);
             return h;
         }
 
@@ -232,7 +256,7 @@ namespace WebPSharp
         static void DecodeFirstAnimationFrameScaled(byte[] data, int offset, int count, in WebPHeaders h, CropWindow win, PixelSink sink, WebPDecodeOptions options)
         {
             var anim = new WebPAnimationDecoder(data, offset, count, WebPPixelFormat.Rgba32, false);
-            if (anim.CanvasWidth != h.Width || anim.CanvasHeight != h.Height) throw new WebPException(WebPStatus.BitstreamError);
+            if (anim.CanvasWidth != h.Width || anim.CanvasHeight != h.Height) throw new WebPDecodeException(WebPStatus.BitstreamError);
             anim.DecodeNextFrame();
             ReadOnlySpan<byte> canvas = anim.Canvas;
             int w = win.Width, ht = win.Height, canvasStride = anim.CanvasWidth * 4;
@@ -253,7 +277,7 @@ namespace WebPSharp
             bool bgra = sink.Format == WebPPixelFormat.Bgra32;
             var anim = new WebPAnimationDecoder(data, offset, count, bgra ? WebPPixelFormat.Bgra32 : WebPPixelFormat.Rgba32, options.PremultiplyAlpha);
             if (anim.CanvasWidth != h.Width || anim.CanvasHeight != h.Height ||
-                win.Width != sink.Width || win.Height != sink.Height) throw new WebPException(WebPStatus.BitstreamError);
+                win.Width != sink.Width || win.Height != sink.Height) throw new WebPDecodeException(WebPStatus.BitstreamError);
             anim.DecodeNextFrame();
             ReadOnlySpan<byte> canvas = anim.Canvas;
             int canvasStride = anim.CanvasWidth * 4;

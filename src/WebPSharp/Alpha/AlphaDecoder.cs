@@ -52,11 +52,11 @@ namespace WebPSharp.Alpha
         /// Decodes an ALPH chunk payload data[offset..offset+size) for a width x height image into a
         /// width*height plane (row-major, stride = width): unfiltered and dequantized, bit-exact with
         /// libwebp's ALPHDecode output. Only rows [0, lastRow) are decoded (lastRow = crop_bottom; 0 = height).
-        /// Throws WebPException on error.
+        /// Throws WebPDecodeException on error.
         /// </summary>
         public static byte[] Decode(byte[] data, int offset, int size, int width, int height, int lastRow = 0)
         {
-            if (width <= 0 || height <= 0) throw new WebPException(WebPStatus.InvalidParam);
+            if (width <= 0 || height <= 0) throw new WebPDecodeException(WebPStatus.BitstreamError);
             if (lastRow <= 0 || lastRow > height) lastRow = height;
             var dec = new ALPHDecoder
             {
@@ -66,7 +66,7 @@ namespace WebPSharp.Alpha
             };
 
             // ALPHInit
-            if (size <= AlphaHeaderLen) throw new WebPException(WebPStatus.BitstreamError, "Alpha decoder initialization failed.");
+            if (size <= AlphaHeaderLen) throw new WebPDecodeException(WebPStatus.BitstreamError, "Alpha decoder initialization failed.");
             byte h = data[offset];
             dec.Method = h & 0x03;
             dec.Filter = (FilterType)((h >> 2) & 0x03);
@@ -75,7 +75,7 @@ namespace WebPSharp.Alpha
             if (dec.Method < AlphaNoCompression || dec.Method > AlphaLosslessCompression ||
                 (int)dec.Filter >= (int)FilterType.Last || dec.PreProcessing > AlphaPreprocessedLevels || rsrv != 0)
             {
-                throw new WebPException(WebPStatus.BitstreamError, "Alpha decoder initialization failed.");
+                throw new WebPDecodeException(WebPStatus.BitstreamError, "Alpha decoder initialization failed.");
             }
 
             int alphaOffset = offset + AlphaHeaderLen;
@@ -83,7 +83,7 @@ namespace WebPSharp.Alpha
             if (dec.Method == AlphaNoCompression)
             {
                 long alphaDecodedSize = (long)width * height;
-                if (alphaDataSize < alphaDecodedSize) throw new WebPException(WebPStatus.BitstreamError, "Alpha decoder initialization failed.");
+                if (alphaDataSize < alphaDecodedSize) throw new WebPDecodeException(WebPStatus.BitstreamError, "Alpha decoder initialization failed.");
                 // ALPHDecode, method 0: unfilter every row from the raw deltas.
                 int prevLine = -1;
                 int deltas = alphaOffset;
@@ -104,7 +104,7 @@ namespace WebPSharp.Alpha
                 {
                     // SUSPENDED means truncated, but the ALPH chunk is whole by now.
                     WebPStatus s = vp8l.Status == WebPStatus.Suspended || vp8l.Status == WebPStatus.Ok ? WebPStatus.BitstreamError : vp8l.Status;
-                    throw new WebPException(s, "Could not decode alpha data.");
+                    throw new WebPDecodeException(s, "Could not decode alpha data.");
                 }
             }
             return dec.Output;

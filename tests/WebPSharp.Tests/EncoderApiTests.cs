@@ -67,8 +67,13 @@ namespace WebPSharp.Tests
         [Fact]
         public void RejectsBadInput()
         {
-            Assert.Throws<WebPEncodeException>(() => WebPEncoder.Encode(new byte[4], 0, 1, WebPPixelFormat.Rgba32));
-            Assert.Throws<WebPEncodeException>(() => WebPEncoder.Encode(new byte[4], 1, 1, WebPPixelFormat.Rgba32, new WebPEncoderOptions { Quality = 101 }));
+            Assert.Throws<ArgumentOutOfRangeException>(() => WebPEncoder.Encode(new byte[4], 0, 1, WebPPixelFormat.Rgba32));
+            Assert.Throws<ArgumentOutOfRangeException>(() => WebPEncoder.Encode(new byte[4], 1, 0, WebPPixelFormat.Rgba32));
+            Assert.Equal("options", Assert.Throws<ArgumentException>(() =>
+                WebPEncoder.Encode(new byte[4], 1, 1, WebPPixelFormat.Rgba32, new WebPEncoderOptions { Quality = 101 })).ParamName);
+            Assert.Equal(WebPEncodeError.BadDimension, Assert.Throws<WebPEncodeException>(() =>
+                WebPEncoder.Encode(new byte[16384 * 4], 16384, 1, WebPPixelFormat.Rgba32)).Error);
+            Assert.Throws<ArgumentOutOfRangeException>(() => WebPEncoder.EncodeLossless(new byte[4], 1, 1, WebPPixelFormat.Rgba32, level: 10));
             Assert.Throws<ArgumentException>(() => WebPEncoder.Encode(new byte[15], 2, 2, WebPPixelFormat.Rgba32));
         }
     }
