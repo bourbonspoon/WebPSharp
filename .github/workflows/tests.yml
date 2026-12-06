@@ -1,0 +1,44 @@
+# Runs the full test suite: builds libwebp's reference tools (cwebp, dwebp, img2webp, anim_dump, webpmux), makes the
+# test corpus with tools/make-testdata.sh and checks WebPSharp against it. The corpus (~3 GB) is cached, keyed on the
+# tools/ scripts and the libwebp commit, so only the first run (or a change to either) pays for building it.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  # The libwebp commit the references are made from (v1.6.0 + 445). Change it and the corpus is rebuilt.
+  LIBWEBP_COMMIT: 3cadbd9036bda0edc65bd43022e49038b15ca591
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS arm64 (libwebp's NEON paths) and Linux x64 (its SSE2/SSE4.1 paths): the C# must match both.
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Restore test corpus
+        id: corpus
+        uses: actions/cache@v4
+        with:
+          path: testdata
+          key: testdata-${{ runner.os }}-${{ runner.arch }}-${{ env.LIBWEBP_COMMIT }}-${{ hashFiles('tools/make-*') }}
+      - name: Build test corpus
+        if: steps.corpus.outputs.cache-hit != 'true'
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then sudo apt-get install -y -q libpng-dev >/dev/null; else brew list libpng >/dev/null 2>&1 || brew install libpng; fi
+          git init -q "$RUNNER_TEMP/libwebp"
+          git -C "$RUNNER_TEMP/libwebp" fetch -q --depth 1 https://github.com/webmproject/libwebp.git "$LIBWEBP_COMMIT"
+          git -C "$RUNNER_TEMP/libwebp" checkout -q FETCH_HEAD
+          tools/make-testdata.sh "$RUNNER_TEMP/libwebp"
+          rm -rf testdata/build testdata/build-webpmux
+      - run: dotnet test tests/WebPSharp.Tests -c Release --logger "console;verbosity=minimal"

@@ -1,7 +1,8 @@
 #!/bin/sh
 # Builds libwebp's reference tools and a test corpus with reference decodes, into ./testdata (gitignored).
 #   tools/make-testdata.sh /path/to/libwebp
-# Needs: a C compiler, make, git, libpng (Homebrew: brew install libpng).
+# Needs: a C compiler, make, git, python3, libpng (Homebrew: brew install libpng; Debian/Ubuntu: apt install libpng-dev).
+# Runs on macOS and Linux (see .github/workflows/tests.yml).
 # Every .webp gets <name>.pam (dwebp's RGBA output, the reference) and, if lossy, <name>.nofancy.pam.
 # Every animated .webp gets <name>.frames/dump_NNNN.pam (anim_dump's composited frames).
 set -e

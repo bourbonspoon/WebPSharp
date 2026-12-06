@@ -29,10 +29,9 @@ if [ ! -x "$BIN/webpmux" ]; then
 fi
 
 rm -rf "$M"; mkdir -p "$M/conf"
-ICC1="/System/Library/ColorSync/Profiles/Display P3.icc"
-ICC2="/System/Library/ColorSync/Profiles/Generic RGB Profile.icc"
-[ -f "$ICC1" ] || { echo "no ICC profile at $ICC1"; exit 1; }
-[ -f "$ICC2" ] || ICC2="$ICC1"
+# Two made-up but valid ICC profiles of different sizes (the same on every OS).
+ICC1="$M/test_display.icc"; python3 -I "$ROOT/tools/make-icc.py" "$ICC1" 536 "WebPSharp test display"
+ICC2="$M/test_rgb.icc";     python3 -I "$ROOT/tools/make-icc.py" "$ICC2" 1992 "WebPSharp test RGB"
 png() { python3 -I "$ROOT/tools/make-metadata-png.py" "$E/$2.pam" "$M/$1" "$3" "$4" "$5" "$6"; }
 #   set          PAM        ICC      EXIF size/mode  XMP size
 png photo_meta   photo      "$ICC1"  210 exif        1200
