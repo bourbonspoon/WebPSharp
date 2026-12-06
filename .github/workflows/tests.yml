@@ -35,7 +35,7 @@ jobs:
       - name: Build test corpus
         if: steps.corpus.outputs.cache-hit != 'true'
         run: |
-          if [ "$RUNNER_OS" = Linux ]; then sudo apt-get install -y -q libpng-dev libjpeg-dev libtiff-dev libgif-dev >/dev/null; else brew list libpng >/dev/null 2>&1 || brew install libpng; fi
+          if [ "$RUNNER_OS" = Linux ]; then sudo apt-get update -q >/dev/null && sudo apt-get install -y -q libpng-dev libjpeg-dev libtiff-dev libgif-dev >/dev/null; else brew list libpng >/dev/null 2>&1 || brew install libpng; fi
           git init -q "$RUNNER_TEMP/libwebp"
           git -C "$RUNNER_TEMP/libwebp" fetch -q --depth 1 https://github.com/webmproject/libwebp.git "$LIBWEBP_COMMIT"
           git -C "$RUNNER_TEMP/libwebp" checkout -q FETCH_HEAD
