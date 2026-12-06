@@ -23,8 +23,10 @@ if [ ! -x "$BIN/webpmux" ]; then
   rm -rf "$B" && mkdir -p "$B"
   (cd "$LIBWEBP" && tar cf - --exclude .git .) | (cd "$B" && tar xf -)
   PNGPREFIX=$(brew --prefix 2>/dev/null || echo /usr/local)
+  # x86: no AVX2 - makefile.unix doesn't build libwebp's *_avx2.c files, and some compilers enable AVX2 by default.
+  case $(uname -m) in x86_64|amd64|i?86) SIMDFLAGS=-mno-avx2 ;; *) SIMDFLAGS= ;; esac
   (cd "$B" && make -f makefile.unix -j8 examples/webpmux \
-     EXTRA_FLAGS="-DWEBP_HAVE_PNG -ffp-contract=off -I$PNGPREFIX/include -L$PNGPREFIX/lib" PNG_LIBS="-lpng -lz" >/dev/null 2>&1)
+     EXTRA_FLAGS="-DWEBP_HAVE_PNG -ffp-contract=off $SIMDFLAGS -I$PNGPREFIX/include -L$PNGPREFIX/lib" PNG_LIBS="-lpng -lz" >/dev/null 2>&1)
   cp "$B/examples/webpmux" "$BIN/"
 fi
 

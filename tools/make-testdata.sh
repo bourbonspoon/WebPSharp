@@ -17,8 +17,10 @@ if [ ! -x "$OUT/bin/dwebp" ] || [ ! -x "$OUT/bin/cwebp" ]; then
   rm -rf "$OUT/build" && mkdir -p "$OUT/build"
   (cd "$LIBWEBP" && tar cf - --exclude .git .) | (cd "$OUT/build" && tar xf -)
   PNGPREFIX=$(brew --prefix 2>/dev/null || echo /usr/local)
+  # x86: no AVX2 - makefile.unix doesn't build libwebp's *_avx2.c files, and some compilers enable AVX2 by default.
+  case $(uname -m) in x86_64|amd64|i?86) SIMDFLAGS=-mno-avx2 ;; *) SIMDFLAGS= ;; esac
   (cd "$OUT/build" && make -f makefile.unix -j8 examples/dwebp examples/cwebp examples/img2webp examples/anim_dump examples/webpinfo \
-     EXTRA_FLAGS="-DWEBP_HAVE_PNG -ffp-contract=off -I$PNGPREFIX/include -L$PNGPREFIX/lib" PNG_LIBS="-lpng -lz" >/dev/null)
+     EXTRA_FLAGS="-DWEBP_HAVE_PNG -ffp-contract=off $SIMDFLAGS -I$PNGPREFIX/include -L$PNGPREFIX/lib" PNG_LIBS="-lpng -lz" >/dev/null)
   for t in dwebp cwebp img2webp anim_dump webpinfo; do cp "$OUT/build/examples/$t" "$OUT/bin/"; done
 fi
 BIN="$OUT/bin"
