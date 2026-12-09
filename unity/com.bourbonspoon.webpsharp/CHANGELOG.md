@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.0.0
+
+The public API is now stable: breaking changes from here on mean a 2.0. Tested under IL2CPP on real devices - macOS
+(Apple M5 Max) and iPadOS 26.2 (iPad Pro M1) pass every decode, animation and encode check byte for byte - and in CI on
+macOS arm64 and Linux x64.
 
 ### Breaking: one exception hierarchy
 

@@ -10,7 +10,7 @@ Package Manager > + > Add package from git URL:
 https://github.com/bourbonspoon/WebPSharp.git?path=/unity/com.bourbonspoon.webpsharp
 ```
 
-Add `#v0.2.0` (or another tag) to the end to pin a version.
+Add `#v1.0.0` (or another tag) to the end to pin a version.
 
 Or copy `Runtime/Plugins/WebPSharp.dll` into your project's Assets folder for the core API alone (no Texture2D helpers).
 
